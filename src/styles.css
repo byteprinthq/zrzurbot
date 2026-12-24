@@ -1,0 +1,71 @@
+/* Classes start with zbot: so they never touch the panel's. The colours are the panel's, so every theme fits. */
+@import 'tailwindcss/theme.css' layer(theme) prefix(zbot);
+@import 'tailwindcss/utilities.css' layer(utilities) prefix(zbot);
+@import '@pterodactyl/sdk/theme.css';
+@source './**/*.{ts,tsx}';
+
+@keyframes zbot-in {
+    from {
+        opacity: 0;
+        transform: translateY(4px);
+    }
+}
+
+/* What opens or changes comes in softly, once. */
+.zbot-in {
+    animation: zbot-in 180ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .zbot-in {
+        animation: none;
+    }
+}
+
+/* The panel's quiet colour is hard to read on its cards. Mixed with the text colour it reaches more than 4.5 to 1, dark and light. */
+:root { --zbot-quiet: color-mix(in oklab, var(--muted-foreground) 22%, var(--foreground)); }
+.zbot-root, [role='dialog']:has(.zbot-dialog) { --muted-foreground: var(--zbot-quiet); --color-muted-foreground: var(--zbot-quiet); }
+.zbot-quiet, .zbot-root :is(p[class*='text-foreground/'], .input-help), [role='dialog']:has(.zbot-dialog) .input-help { color: var(--zbot-quiet); }
+
+/* In fields and menus the panel's ground is lighter, so the text moves further away from the middle: lighter in dark, darker in light. */
+.zbot-root input, [role='dialog']:has(.zbot-dialog) input { color: oklch(from var(--foreground) calc(l + (l - 0.5) * 0.35) c h); }
+.zbot-root input::placeholder, [role='dialog']:has(.zbot-dialog) input::placeholder { color: oklch(from var(--foreground) calc(l + (l - 0.5) * 0.14) c h); }
+[role='menu']:has(.zbot-item) { background: var(--card); }
+
+/* The panel itself stays left to right in Arabic; what belongs to this extension does not. */
+:is([role='dialog'], [role='menu']):has(:is(.zbot-dialog, .zbot-item)[dir='rtl']) { direction: rtl; text-align: start; }
+.zbot-dialog { text-align: start; }
+[role='dialog']:has(.zbot-dialog) h2 { padding: 0; }
+/* The arrow of a list stands at the end of its field, as in any other direction. */
+:is(.zbot-root, .zbot-dialog)[dir='rtl'] div:has(> input[role='combobox']) > button { right: auto; left: 0; }
+:is(.zbot-root, .zbot-dialog)[dir='rtl'] input[role='combobox'] { padding-inline: 0.75rem 2.5rem; }
+
+@media (pointer: coarse), (max-width: 47.99rem) {
+    .zbot-root :is(button:not([role]), a), [role='dialog']:has(.zbot-dialog) button:not([role]) { min-block-size: 2.5rem; min-inline-size: 2.5rem; }
+    /* The switch looks the same, but a finger finds 40 pixels. */
+    :is(.zbot-root, [role='dialog']:has(.zbot-dialog)) [role='switch'] { position: relative; }
+    :is(.zbot-root, [role='dialog']:has(.zbot-dialog)) [role='switch']::before { content: ''; position: absolute; inset: -0.5rem 0; }
+}
+
+/* The panel writes its buttons and titles in capitals. Here they are in normal letters. */
+.zbot-root :is(button, a, h1, h2, h3, label, legend), [role='dialog']:has(.zbot-dialog) :is(button, h1, h2, h3, label) { text-transform: none; letter-spacing: normal; }
+
+.zbot-more { color: var(--zbot-quiet); transition: color 150ms ease-out; }
+.zbot-more:is(:hover, [aria-expanded='true'], [data-popup-open]) { background: transparent; color: var(--foreground); }
+
+/* Tabs and two-way choices: what is chosen has the accent as its border. */
+.zbot-tab { min-block-size: 2.5rem; padding-inline: 0.875rem; border: 1px solid var(--border); border-radius: var(--radius, 0.5rem); background: transparent; color: var(--foreground); font-size: 0.875rem; cursor: pointer; transition: transform 140ms ease, border-color 140ms ease; }
+.zbot-tab:is([aria-selected='true'], [aria-pressed='true']) { border-color: var(--primary); font-weight: 600; }
+.zbot-tab:active { transform: scale(0.97); }
+.zbot-tab:focus-visible, .zbot-colour:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
+
+/* How a message will look in the chat. */
+.zbot-preview { margin: 0; display: grid; gap: 0.25rem; padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: var(--radius, 0.5rem); background: var(--background); }
+.zbot-mention { border: 1px solid var(--border); border-radius: 0.375rem; padding-inline: 0.25rem; }
+.zbot-link { color: var(--primary); text-decoration: underline; }
+.zbot-colour { inline-size: 3rem; block-size: 2.5rem; padding: 0.125rem; border: 1px solid var(--border); border-radius: var(--radius, 0.5rem); background: transparent; cursor: pointer; }
+.zbot-editor { max-block-size: min(65vh, 40rem); overflow-y: auto; padding-inline-end: 0.25rem; }
+
+@media (prefers-reduced-motion: reduce) {
+    .zbot-tab { transition: none; }
+}

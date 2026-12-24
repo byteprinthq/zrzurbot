@@ -1,0 +1,22 @@
+{
+  "id": "zrzurbot",
+  "name": "Zrzur Bot",
+  "version": "1.1.0",
+  "author": "Zrzur",
+  "license": "PolyForm-Perimeter-1.0.0",
+  "icon": "art/icon.png",
+  "description": "Look after your game servers from your Zrzur chat server: commands, buttons, live cards and messages when something goes wrong.",
+  "provider": "ZrzurBot\\ZrzurBotProvider",
+  "autoload": { "ZrzurBot\\": "php/" },
+  "requires": { "panel": "^2.0", "php": "^8.3", "sdk": "^2.0" },
+  "ui": {
+    "entry": "dist/client.js",
+    "mode": "native",
+    "prefix": "zbot",
+    "screens": [
+      { "id": "bot", "area": "admin", "path": "zrzurbot", "nav": { "label": "Zrzur Bot", "icon": "bot", "order": 60 } },
+      { "id": "link", "area": "account", "path": "zrzur", "nav": { "label": "Notifications", "icon": "bot", "order": 60 } },
+      { "id": "messages", "area": "server", "path": "zrzurbot", "when": { "runtime": true }, "permission": ["ext.zrzurbot.messages"], "nav": { "label": "Zrzur Bot", "icon": "bot", "order": 61 } }
+    ]
+  }
+}

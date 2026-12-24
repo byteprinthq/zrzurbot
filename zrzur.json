@@ -1,0 +1,10 @@
+{ "version": 1,
+  "kinds": [
+    { "id": "server_installed", "group": "servers", "for": ["person"], "on": true, "mail": false },
+    { "id": "server_suspended", "group": "servers", "for": ["person"], "on": true, "mail": false },
+    { "id": "server_crashed", "group": "servers", "for": ["person"], "on": true, "mail": false },
+    { "id": "schedule_failed", "group": "servers", "for": ["person"], "on": true, "mail": false },
+    { "id": "backup_done", "group": "backups", "for": ["person"], "on": false, "mail": false },
+    { "id": "backup_failed", "group": "backups", "for": ["person"], "on": true, "mail": false },
+    { "id": "subuser_added", "group": "security", "for": ["person"], "on": true, "mail": false }
+  ] }

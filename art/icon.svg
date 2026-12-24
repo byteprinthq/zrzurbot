@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- A speech bubble that is a rack: two units with their lights on. -->
+  <path fill="#7C6CF0" d="M136 44h240a96 96 0 0 1 96 96v176a96 96 0 0 1-96 96H262l-86 66c-13 10-32 1-32-16v-50h-8a96 96 0 0 1-96-96V140a96 96 0 0 1 96-96Z"/>
+  <rect x="104" y="120" width="304" height="92" rx="34" fill="#F4F1FF"/>
+  <rect x="104" y="244" width="304" height="92" rx="34" fill="#F4F1FF"/>
+  <circle cx="154" cy="166" r="20" fill="#2FA874"/>
+  <circle cx="154" cy="290" r="20" fill="#2FA874"/>
+  <rect x="252" y="152" width="116" height="28" rx="14" fill="#7C6CF0"/>
+  <rect x="300" y="276" width="68" height="28" rx="14" fill="#7C6CF0"/>
+</svg>

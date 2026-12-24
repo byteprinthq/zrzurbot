@@ -1,0 +1,511 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ZrzurBot;
+
+use Closure;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule as Must;
+use Pterodactyl\Models\Server;
+use RuntimeException;
+
+/** The page of the administrators. What was entered as a secret is never given out again, only whether it is there. */
+final class AdminController
+{
+    private const array KEYS = ['api', 'app', 'token', 'secret', 'bot_id', 'bot_name', 'server_id', 'server_name', 'avatar', 'owner_id', 'dms', 'public', 'channels', 'roles', 'actions', 'language', 'commands', 'commands_at', 'ping_at', 'contact_at', 'other_bot', 'show_address', 'command_rules', 'owners', 'owner_channels', 'shown_name', 'card_colour'];
+
+    /** See the channel, read back, write, show cards. Nothing to look after other people. */
+    private const int RIGHTS = (1 << 20) | (1 << 21) | (1 << 22) | (1 << 26) | (1 << 28);
+
+    public function state(): JsonResponse
+    {
+        $settings = Bot::settings();
+        $bot = Bot::text('bot_id');
+
+        return new JsonResponse([
+            'api' => Bot::api(),
+            'own' => Bot::api() !== Bot::API,
+            'app' => Bot::text('app') ?: null,
+            'bot' => $bot === '' ? null : ['id' => $bot, 'name' => Bot::text('bot_name')],
+            'invite' => $bot === '' ? null : Bot::text('app')."/bot/$bot?permissions=".self::RIGHTS,
+            'server' => Bot::text('server_id') === '' ? null : ['id' => Bot::text('server_id'), 'name' => Bot::text('server_name')],
+            'secret' => Bot::text('secret') !== '',
+            'listening' => Gateway::listening(),
+            'dms' => $settings->get('dms') === true,
+            'public' => $settings->get('public') === true,
+            'avatar' => Bot::text('avatar') ?: null,
+            'address' => Bot::address(),
+            'reachable' => str_starts_with(Bot::address(), 'https://') || Bot::privateNetwork(),
+            'ping' => self::when($settings->get('ping_at')),
+            'contact' => self::when($settings->get('contact_at')),
+            'other_bot' => $settings->get('other_bot') === true,
+            'commands' => Bot::ready() && Bot::text('commands') === Commands::mark(),
+            'command_rules' => array_combine(Bot::COMMANDS, array_map(Bot::commandRule(...), Bot::COMMANDS)),
+            'look' => ['name' => Bot::shownName(), 'colour' => Bot::cardColour()],
+            'owners' => ['on' => Bot::ownersMay(), 'channels' => Bot::ownerChannels()],
+            'language' => Bot::ownLanguage(),
+            'limits' => ['channels' => Bot::many('channels'), 'roles' => Bot::many('roles'), 'actions' => Bot::actions(), 'address' => Bot::showsAddress()],
+        ]);
+    }
+
+    /** Where the developer portal of an own Zrzur is: its API says where its app lives. No token goes with this. */
+    public function portal(Request $request): JsonResponse
+    {
+        $request->validate(['api' => ['required', 'string', 'max:200']]);
+        $api = rtrim(trim($request->string('api')->toString()), '/');
+        $app = null;
+        $this->ask(static function () use ($api, &$app): void {
+            Outside::parts($api, Bot::privateNetwork());
+            $app = (new Api($api, '', Bot::privateNetwork()))->node()['app'] ?? null;
+        });
+
+        return new JsonResponse(['app' => is_string($app) && preg_match('~^https?://~', $app) === 1 && filter_var($app, FILTER_VALIDATE_URL) ? rtrim($app, '/') : null]);
+    }
+
+    /** Whether this Zrzur lets anybody write to a bot, and whether this bot may be found: both decide how people can connect. */
+    private static function abilities(array $node, string $bot): void
+    {
+        Bot::settings()->setMany(['dms' => ($node['features']['bot_dms'] ?? false) === true, 'public' => rescue(static fn () => Api::bot()->isPublic($bot), false, false)]);
+    }
+
+    /** Address and token always come together: a token never goes to an address it was not given for. */
+    public function bot(Request $request): JsonResponse
+    {
+        $request->validate(['api' => ['nullable', 'string', 'max:200'], 'token' => ['required', 'string', 'min:20', 'max:300', 'regex:/^[\x21-\x7E]+$/D']]);
+        $api = rtrim(trim($request->string('api')->toString()) ?: Bot::API, '/');
+        $token = $request->string('token')->toString();
+        [$me, $node] = $this->ask(function () use ($api, $token): array {
+            Outside::parts($api, Bot::privateNetwork());
+            $there = new Api($api, $token, Bot::privateNetwork());
+
+            return [$there->me(), $there->node()];
+        }, saved: false);
+        if (! Bot::isId($me['_id'] ?? null) || ! is_array($me['bot'] ?? null)) {
+            throw Problem::of(422, 'no_bot');
+        }
+        $app = is_string($node['app'] ?? null) && filter_var($node['app'], FILTER_VALIDATE_URL) && preg_match('~^https?://~', $node['app']) ? rtrim($node['app'], '/') : 'https://app.zrzur.com';
+        $settings = Bot::settings();
+        if ($api !== Bot::api()) {
+            // Another Zrzur has other people behind the same kind of ids.
+            Link::query()->delete();
+        }
+        if ($api !== Bot::api()) {
+            Rule::query()->delete();
+        }
+        if ($api !== Bot::api() || $me['_id'] !== Bot::text('bot_id')) {
+            Post::query()->delete();
+            Bot::forget(...array_diff(self::KEYS, ['language', 'actions']));
+        }
+        $files = $node['features']['autumn']['url'] ?? null;
+        $picture = is_string($me['avatar']['_id'] ?? null) && is_string($files) ? rtrim($files, '/').'/avatars/'.rawurlencode($me['avatar']['_id']) : '';
+        $settings->setMany(['api' => $api, 'app' => $app, 'bot_id' => $me['_id'], 'bot_name' => Text::label((string) ($me['display_name'] ?? $me['username'] ?? ''), 60), 'avatar' => $picture, 'owner_id' => (string) ($me['bot']['owner'] ?? '')]);
+        $settings->setSecret('token', $token);
+        self::abilities($node, $me['_id']);
+        // Added to exactly one server already: nothing to choose.
+        if (Bot::text('server_id') === '') {
+            $servers = rescue(Gateway::servers(...), []);
+            if (count($servers) === 1) {
+                rescue(fn () => $this->choose($servers[0]['id']));
+            }
+        }
+
+        return $this->state();
+    }
+
+    public function server(Request $request): JsonResponse
+    {
+        $request->validate(['server' => ['required', 'string', 'max:300']]);
+        // The id, or the address of a page of the server.
+        if (preg_match('~(?:^|/server/)([0-9A-HJKMNP-TV-Z]{26})(?:$|[/?#])~D', trim($request->string('server')->toString()), $found) !== 1) {
+            throw Problem::of(422, 'server_id');
+        }
+        if (Bot::text('token') === '') {
+            throw Problem::of(409, 'token_first');
+        }
+        $this->choose($found[1]);
+
+        return $this->state();
+    }
+
+    private function choose(string $server): void
+    {
+        try {
+            $there = Api::bot()->server($server);
+        } catch (ApiProblem $problem) {
+            throw $problem->status === 404 || $problem->status === 403 ? Problem::of(422, 'not_in_server') : Problem::from($problem);
+        } catch (RuntimeException $problem) {
+            throw Problem::from($problem);
+        }
+        $settings = Bot::settings();
+        if ($server !== Bot::text('server_id')) {
+            Post::query()->delete();
+            Bot::forget('channels', 'roles', 'commands', 'commands_at', 'command_rules', 'owner_channels');
+            // Their channels were on the other chat server. Webhooks stay.
+            Rule::query()->whereNotNull('channel_id')->update(['enabled' => false]);
+        }
+        $settings->setMany(['server_id' => $server, 'server_name' => Text::label((string) ($there['name'] ?? ''), 80)]);
+        $this->ask(Commands::register(...));
+    }
+
+    /** The chat servers the bot was added to, to choose from. */
+    public function found(): JsonResponse
+    {
+        if (Bot::text('token') === '') {
+            throw Problem::of(409, 'token_first');
+        }
+        $found = [];
+        $this->ask(static function () use (&$found): void {
+            // Asked first: it says clearly when the token is no longer good.
+            Api::bot()->me();
+            $found = Gateway::servers();
+        });
+
+        return new JsonResponse($found);
+    }
+
+    /** A first message, to see it arrive: into a channel, or privately to whoever made the bot. */
+    public function hello(Request $request): JsonResponse
+    {
+        $this->ready();
+        $request->validate(['channel' => ['nullable', 'string', 'regex:/^[0-9A-HJKMNP-TV-Z]{26}$/D']]);
+        $channel = $request->input('channel');
+        $this->ask(static function () use ($channel): void {
+            $api = Api::bot();
+            $api->send($channel ?? $api->direct(Bot::text('owner_id')), ['content' => Bot::say('hello', Bot::ownLanguage(), ['panel' => Text::name((string) config('app.name'))])]);
+        });
+
+        return $this->state();
+    }
+
+    public function secret(Request $request): JsonResponse
+    {
+        $request->validate(['secret' => ['required', 'string', 'max:200']]);
+        $secret = trim($request->string('secret')->toString());
+        if (preg_match('/^zrzur_sign_[0-9a-f]{64}$/D', $secret) !== 1) {
+            throw Problem::of(422, 'secret');
+        }
+        Bot::settings()->setSecret('secret', $secret);
+        Bot::forget('ping_at', 'contact_at', 'other_bot');
+
+        return $this->state();
+    }
+
+    /** Asks Zrzur whether token, server and commands are still right. */
+    public function check(): JsonResponse
+    {
+        $this->ready();
+        $this->ask(static function (): void {
+            $me = Api::bot()->me();
+            self::abilities(Api::bot()->node(), (string) Bot::text('bot_id'));
+            $there = Api::bot()->server(Bot::text('server_id'));
+            Bot::settings()->setMany(['bot_name' => Text::label((string) ($me['username'] ?? ''), 60), 'server_name' => Text::label((string) ($there['name'] ?? ''), 80)]);
+        });
+
+        return $this->state();
+    }
+
+    public function commands(): JsonResponse
+    {
+        $this->ready();
+        $this->ask(Commands::register(...));
+
+        return $this->state();
+    }
+
+    public function disconnect(): Response
+    {
+        self::clear();
+
+        return new Response(status: 204);
+    }
+
+    /** Takes commands and cards out of the chat as well as it still can, then everything here. */
+    public static function clear(): void
+    {
+        self::leave();
+        Rule::query()->delete();
+        Entry::query()->delete();
+        DB::table('zrzurbot_seen')->delete();
+        Post::query()->delete();
+        Link::query()->delete();
+        Bot::forget(...self::KEYS);
+    }
+
+    /** Nothing in the chat that nobody answers any more. What is stored here stays, so switching on again brings it back. */
+    public static function leave(): void
+    {
+        if (Bot::ready()) {
+            $until = microtime(true) + 15;
+            try {
+                Api::bot()->commands(Bot::text('bot_id'), Bot::text('server_id'), []);
+                foreach (Post::query()->whereNotNull('message_id')->get() as $post) {
+                    if (microtime(true) > $until) {
+                        break;
+                    }
+                    self::take($post);
+                }
+            } catch (RuntimeException) {
+                // Zrzur does not answer or the token is no longer good. That must not keep anybody from leaving.
+            }
+            Post::query()->update(['message_id' => null, 'shown' => null]);
+            Bot::forget('commands', 'commands_at');
+            Cache::forget('zrzurbot:commands-try');
+        }
+    }
+
+    public function limits(Request $request): JsonResponse
+    {
+        $this->ready();
+        $request->validate([
+            'channels' => ['present', 'array', 'max:100'], 'channels.*' => ['string', 'regex:/^[0-9A-HJKMNP-TV-Z]{26}$/D'],
+            'roles' => ['present', 'array', 'max:100'], 'roles.*' => ['string', 'regex:/^[0-9A-HJKMNP-TV-Z]{26}$/D'],
+            'actions' => ['present', 'array'], 'actions.*' => ['string', Must::in(Bot::ACTIONS)],
+                        'address' => ['required', 'boolean'],
+        ]);
+        Bot::settings()->setMany([
+            'channels' => array_values(array_unique($request->array('channels'))),
+            'roles' => array_values(array_unique($request->array('roles'))),
+            'actions' => array_values(array_unique($request->array('actions'))),
+            'show_address' => $request->boolean('address'),
+        ]);
+        if (Bot::text('commands') !== Commands::mark()) {
+            $this->ask(Commands::register(...));
+        }
+
+        return $this->state();
+    }
+
+    /** Which commands there are, and who may use them where. */
+    public function commandRules(Request $request): JsonResponse
+    {
+        $this->ready();
+        $rules = [];
+        foreach (Bot::COMMANDS as $command) {
+            $request->validate([
+                "rules.$command.on" => ['required', 'boolean'],
+                "rules.$command.roles" => ['present', 'array', 'max:50'], "rules.$command.roles.*" => ['string', 'regex:/^[0-9A-HJKMNP-TV-Z]{26}$/D'],
+                "rules.$command.channels" => ['present', 'array', 'max:50'], "rules.$command.channels.*" => ['string', 'regex:/^[0-9A-HJKMNP-TV-Z]{26}$/D'],
+            ]);
+            $rules[$command] = ['on' => $request->boolean("rules.$command.on"), 'roles' => array_values(array_unique($request->array("rules.$command.roles"))), 'channels' => array_values(array_unique($request->array("rules.$command.channels")))];
+        }
+        Bot::settings()->setMany(['command_rules' => $rules]);
+        if (Bot::text('commands') !== Commands::mark()) {
+            $this->ask(Commands::register(...));
+        }
+
+        return $this->state();
+    }
+
+    /** How the bot looks, and whether owners of servers may set messages. */
+    public function look(Request $request): JsonResponse
+    {
+        $this->ready();
+        $request->validate([
+            'name' => ['nullable', 'string', 'max:32'], 'colour' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/D'],
+            'language' => ['required', 'string', Must::in(Bot::LANGUAGES)],
+            'owners' => ['required', 'boolean'], 'channels' => ['present', 'array', 'max:50'], 'channels.*' => ['string', 'regex:/^[0-9A-HJKMNP-TV-Z]{26}$/D'],
+        ]);
+        Bot::settings()->setMany([
+            'shown_name' => trim($request->string('name')->toString()) === '' ? '' : Text::label($request->string('name')->toString(), 32),
+            'card_colour' => $request->string('colour')->toString(),
+            'language' => $request->string('language')->toString(),
+            'owners' => $request->boolean('owners'),
+            'owner_channels' => array_values(array_unique($request->array('channels'))),
+        ]);
+        // Cards are written again with the new look.
+        Post::query()->update(['shown' => null, 'shown_at' => null]);
+
+        return $this->state();
+    }
+
+    /** Channels and roles of the chat server, to choose from. */
+    public function places(): JsonResponse
+    {
+        $this->ready();
+
+        return new JsonResponse($this->ask(static fn (): array => self::there()));
+    }
+
+    /** @return array{channels: list<array{id: string, name: string}>, roles: list<array{id: string, name: string}>} */
+    public static function there(): array
+    {
+        $there = Api::bot()->server(Bot::text('server_id'));
+        $channels = $roles = [];
+        foreach ((array) ($there['channels'] ?? []) as $channel) {
+            if (is_array($channel) && Bot::isId($channel['_id'] ?? null) && ($channel['channel_type'] ?? null) === 'TextChannel') {
+                $channels[] = ['id' => $channel['_id'], 'name' => Text::label((string) ($channel['name'] ?? ''), 60)];
+            }
+        }
+        foreach ((array) ($there['roles'] ?? []) as $id => $role) {
+            if (is_array($role) && Bot::isId($id)) {
+                $roles[] = ['id' => $id, 'name' => Text::label((string) ($role['name'] ?? ''), 60)];
+            }
+        }
+
+        return ['channels' => $channels, 'roles' => $roles];
+    }
+
+    public function servers(Request $request): JsonResponse
+    {
+        $search = Text::cut(trim($request->string('q')->toString()), 100);
+        $servers = Server::query()->when($search !== '', function ($query) use ($search): void {
+            $like = '%'.addcslashes($search, '%_\\').'%';
+            $query->where(fn ($any) => $any->where('name', 'like', $like)->orWhere('uuidShort', 'like', $like));
+        })->orderBy('name')->limit(30)->get(['id', 'name', 'uuidShort']);
+
+        return new JsonResponse($servers->map(fn (Server $server): array => ['id' => $server->uuidShort, 'name' => $server->name])->values());
+    }
+
+    public function links(Request $request): JsonResponse
+    {
+        $page = Link::query()->with('user')->orderByDesc('id')->paginate(20, page: max(1, $request->integer('page', 1)));
+
+        return new JsonResponse(['pages' => $page->lastPage(), 'total' => $page->total(), 'links' => array_map(static fn (Link $link): array => [
+            'id' => $link->id, 'user' => $link->user?->username, 'name' => $link->name, 'zrzur' => $link->zrzur_id,
+            'since' => $link->created_at?->toIso8601String(), 'used' => $link->used_at?->toIso8601String(),
+        ], $page->items())]);
+    }
+
+    public function unlink(int $link): Response
+    {
+        LinkController::end(Link::query()->with('user')->find($link) ?? throw Problem::of(404, 'gone'));
+
+        return new Response(status: 204);
+    }
+
+    public function posts(): JsonResponse
+    {
+        return new JsonResponse(Post::query()->with('server')->orderBy('id')->get()->map(static fn (Post $post): array => [
+            'id' => $post->id, 'server' => ['id' => $post->server?->uuidShort, 'name' => $post->server?->name], 'channel' => $post->channel_id,
+            'card' => $post->card, 'address' => $post->address, 'every' => $post->every ?? 5, 'alerts' => $post->alerts, 'state' => $post->state, 'problem' => $post->problem, 'shown' => $post->shown_at?->toIso8601String(),
+        ])->values());
+    }
+
+    public function addPost(Request $request): JsonResponse
+    {
+        $this->ready();
+        $request->validate(['server' => ['required', 'string', 'max:20'], 'channel' => ['required', 'string', 'max:40']]);
+        $given = $this->given($request);
+        $server = Server::query()->where('uuidShort', $request->string('server')->toString())->first() ?? throw Problem::of(422, 'game_server');
+        $channel = $request->string('channel')->toString();
+        if (! in_array($channel, array_column($this->ask(static fn (): array => self::there())['channels'], 'id'), true)) {
+            throw Problem::of(422, 'channel_there');
+        }
+        try {
+            $post = Post::query()->create($given + ['server_id' => $server->id, 'channel_id' => $channel, 'off_count' => -1, 'backups_after' => now()]);
+        } catch (UniqueConstraintViolationException) {
+            throw Problem::of(409, 'twice');
+        }
+        Artisan::call('zrzurbot:watch', ['post' => $post->id]);
+
+        return $this->posts();
+    }
+
+    public function changePost(Request $request, int $post): JsonResponse
+    {
+        $this->ready();
+        $post = Post::query()->find($post) ?? throw Problem::of(404, 'gone');
+        $given = $this->given($request);
+        if (! $given['card'] && $post->message_id !== null) {
+            self::take($post);
+            $given += ['message_id' => null, 'state' => null, 'shown' => null, 'shown_at' => null];
+        }
+        // What happened while nobody wanted to hear about it is not told afterwards.
+        if (in_array('down', $given['alerts'], true) && ! in_array('down', $post->alerts, true)) {
+            $given += ['off_count' => -1, 'told_down' => false];
+        }
+        if (in_array('backup', $given['alerts'], true) && ! in_array('backup', $post->alerts, true)) {
+            $given += ['backups_after' => now()];
+        }
+        $post->update($given + ($given['card'] ? ['shown_at' => null] : []));
+        Artisan::call('zrzurbot:watch', ['post' => $post->id]);
+
+        return $this->posts();
+    }
+
+    /** After somebody deleted the message in the chat, or gave the bot its rights back. */
+    public function again(int $post): JsonResponse
+    {
+        $this->ready();
+        $post = Post::query()->find($post) ?? throw Problem::of(404, 'gone');
+        if ($post->problem === 'gone') {
+            $post->fill(['message_id' => null, 'shown' => null, 'shown_at' => null]);
+        }
+        $post->fill(['problem' => null, 'retry_at' => null, 'shown' => null, 'shown_at' => null])->save();
+        Artisan::call('zrzurbot:watch', ['post' => $post->id]);
+
+        return $this->posts();
+    }
+
+    public function removePost(int $post): Response
+    {
+        $post = Post::query()->find($post) ?? throw Problem::of(404, 'gone');
+        self::take($post);
+        $post->delete();
+
+        return new Response(status: 204);
+    }
+
+    /** Takes a card out of its channel; it may be gone already. */
+    private static function take(Post $post): void
+    {
+        if ($post->message_id === null) {
+            return;
+        }
+        try {
+            Api::bot()->delete($post->channel_id, $post->message_id);
+        } catch (RuntimeException) {
+        }
+    }
+
+    /** @return array{card: bool, address: bool, alerts: list<string>} */
+    private function given(Request $request): array
+    {
+        $request->validate(['card' => ['required', 'boolean'], 'address' => ['required', 'boolean'], 'alerts' => ['present', 'array'], 'alerts.*' => ['string', Must::in(Post::ALERTS)]]);
+        $request->validate(['every' => ['nullable', 'integer', 'min:1', 'max:60']]);
+        $alerts = array_values(array_intersect(Post::ALERTS, $request->array('alerts')));
+        if (! $request->boolean('card') && $alerts === []) {
+            throw Problem::of(422, 'nothing');
+        }
+
+        return ['card' => $request->boolean('card'), 'address' => $request->boolean('address'), 'every' => $request->integer('every') ?: 5, 'alerts' => $alerts];
+    }
+
+    private function ready(): void
+    {
+        if (! Bot::ready()) {
+            throw Problem::of(409, 'token_first');
+        }
+    }
+
+    /**
+     * @template T
+     *
+     * @param  Closure(): T  $work
+     * @return T
+     */
+    private function ask(Closure $work, bool $saved = true): mixed
+    {
+        try {
+            return $work();
+        } catch (RuntimeException $problem) {
+            // A token that worked before and no longer does: the bot was deleted, or given another token.
+            if ($saved && $problem instanceof ApiProblem && $problem->status === 401) {
+                throw Problem::of(422, 'bot_gone');
+            }
+            throw Problem::from($problem);
+        }
+    }
+
+    private static function when(mixed $time): ?string
+    {
+        return is_int($time) && $time > 0 ? gmdate('Y-m-d\TH:i:s\Z', $time) : null;
+    }
+}

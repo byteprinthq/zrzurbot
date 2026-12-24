@@ -1,0 +1,672 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ZrzurBot;
+
+use Closure;
+use Illuminate\Support\Facades\RateLimiter;
+use Pterodactyl\Models\Schedule;
+use Pterodactyl\Facades\Activity;
+use Pterodactyl\Models\Server;
+use Pterodactyl\Models\User;
+
+/** One command, click, form or half-typed word from the chat, and the answer to it. */
+final class Conversation
+{
+    /** Uses a minute for each person: everything, and what changes a server. */
+    private const int MOST = 30;
+
+    private const int MOST_ACTS = 10;
+
+    private const int MOST_WORDS = 120;
+
+    public Cards $cards;
+
+    private readonly string $zrzur;
+
+    /** @param array<mixed> $asked the interaction as it came, with a signature that was right */
+    public function __construct(private readonly array $asked)
+    {
+        $this->cards = new Cards(Bot::language(is_string($asked['locale'] ?? null) ? $asked['locale'] : null));
+        $this->zrzur = is_string($asked['user']['_id'] ?? null) ? $asked['user']['_id'] : '';
+    }
+
+    /** @return array<string, mixed>|Later */
+    public function answer(): array|Later
+    {
+        $type = $this->asked['type'] ?? null;
+        if ($type === 'Autocomplete') {
+            return ['type' => 'AutocompleteResult', 'choices' => $this->choices()];
+        }
+        // In the private chat there is no server: the person is who pressed, and everything is asked of the panel for them.
+        $pressed = (string) ($this->asked['component']['custom_id'] ?? '');
+        $private = $this->inPrivate();
+        if (! Bot::isId($this->zrzur) || (! $private && ($this->asked['server_id'] ?? null) !== Bot::text('server_id'))) {
+            throw new Refused('elsewhere');
+        }
+        if (! RateLimiter::attempt("zrzurbot:use:$this->zrzur", self::MOST, static fn () => true)) {
+            throw new Refused('slow');
+        }
+
+        try {
+            if ($private) {
+                // One language in the private chat: the panel account's, as the menu and the notices have it, not the app's.
+                if (($person = People::linked($this->zrzur)?->user) !== null) {
+                    $this->cards = new Cards(Bot::language($person->language));
+                }
+
+                return match (true) {
+                    $type === 'Start' => $this->start(),
+                    str_starts_with($pressed, 'cs:') => $this->agreed(substr($pressed, 3)),
+                    str_starts_with($pressed, 'h:') || str_starts_with((string) ($this->asked['modal']['custom_id'] ?? ''), 'ht:') => $this->hand(),
+                    str_starts_with($pressed, 'z:') => $this->menu($pressed),
+                    $type === 'Component' => $this->click(),
+                    $type === 'ModalSubmit' => $this->submitted(),
+                    default => throw new Refused('unknown'),
+                };
+            }
+            $answer = match ($type) {
+                'Command' => $this->command(),
+                'Component' => $this->click(),
+                'ModalSubmit' => $this->submitted(),
+                default => throw new Refused('unknown'),
+            };
+        } catch (Refused $no) {
+            $this->noteDown($no->word);
+            throw $no;
+        }
+        $this->noteDown();
+
+        return $answer;
+    }
+
+    private function inPrivate(): bool
+    {
+        return ($this->asked['server_id'] ?? null) === null && in_array($this->asked['type'] ?? null, ['Start', 'Component', 'ModalSubmit'], true);
+    }
+
+    /** @return array<string, mixed>|Later the start menu and its screens */
+    private function menu(string $id): array|Later
+    {
+        [, $screen, $first, $second] = explode(':', $id) + [1 => '', 2 => '', 3 => ''];
+        $link = $this->who();
+        $menu = Menu::for($link->user);
+        if ($screen === 'servers') {
+            $this->here('servers');
+
+            return $this->servers($link->user, 1, false);
+        }
+        if ($screen === 'leave') {
+            return $this->unlink();
+        }
+        $chosen = $this->asked['component']['values'][0] ?? '';
+
+        return $this->change(match ($screen) {
+            'home' => $menu->home(),
+            'notices' => $menu->notices(),
+            'tickets' => $menu->tickets(),
+            'account' => $menu->account(),
+            'prefs' => $menu->prefs((int) $first),
+            'kind' => $menu->kind(is_string($chosen) ? $chosen : ''),
+            'set' => $menu->set($first, $second),
+            default => throw new Refused('unknown'),
+        });
+    }
+
+    /** Somebody pressed Start in their private chat with the bot, perhaps coming from the panel's button. */
+    private function start(): array
+    {
+        $code = $this->asked['start']['payload'] ?? null;
+        $user = is_string($code) ? User::query()->find(Codes::started($code) ?? 0) : null;
+        if ($user === null) {
+            $known = People::linked($this->zrzur)?->user;
+
+            return $known === null
+                ? $this->tell(is_string($code) ? 'start_over' : 'start_hello', ['panel' => Text::name((string) config('app.name'))])
+                : $this->private(Menu::for($known)->home());
+        }
+
+        if (Who::signsInAsAnother($user, $this->zrzur)) {
+            return $this->tell('start_other');
+        }
+
+        // A link somebody else sent must not connect the wrong person: it says which account, and waits for a yes.
+        return $this->private(Cards::message(
+            $this->cards->say('start_ask', ['name' => Text::name($user->username), 'panel' => Text::name((string) config('app.name'))]),
+            Cards::rows([$this->cards->button("cs:$code", 'yes', 'Success')]),
+        ));
+    }
+
+    /**
+     * Yes in Zrzur connects nothing yet. Whoever holds the link gets here; only the person signed in to the panel can finish it, seeing
+     * which account of Zrzur asks.
+     *
+     * @return array<string, mixed>
+     */
+    private function agreed(string $code): array
+    {
+        $user = User::query()->find(Codes::started($code) ?? 0) ?? throw new Refused('start_over');
+        $other = Link::query()->where('zrzur_id', $this->zrzur)->first();
+        if ($other !== null && $other->user_id !== $user->id) {
+            throw new Refused('start_taken');
+        }
+        if (Who::signsInAsAnother($user, $this->zrzur)) {
+            throw new Refused('start_other');
+        }
+        $picture = (string) ($this->asked['user']['avatar']['_id'] ?? '');
+        $files = $picture === '' ? null : rescue(static fn () => Api::bot()->node()['features']['autumn']['url'] ?? null, null, false);
+        Codes::offer($user->id, ['id' => $this->zrzur, 'name' => $this->name(), 'code' => $code,
+            'avatar' => is_string($files) ? rtrim($files, '/').'/avatars/'.rawurlencode($picture) : null]);
+
+        return $this->change(Cards::message($this->cards->say('start_confirm', ['panel' => Text::name((string) config('app.name'))])));
+    }
+
+    /** A button of another extension, or the text form it asked for: it says what happens, with the rights of who pressed, checked there. */
+    private function hand(): array
+    {
+        $form = ($this->asked['type'] ?? null) === 'ModalSubmit';
+        $id = (string) ($form ? $this->asked['modal']['custom_id'] ?? '' : $this->asked['component']['custom_id'] ?? '');
+        [, $extension, $action, $data, $then] = explode(':', $id) + [1 => '', 2 => '', 3 => '', 4 => ''];
+        $user = $this->who()->user;
+        $class = Kinds::handler($extension) ?? throw new Refused('unknown');
+        if ($then === '?') {
+            return $this->private(Cards::message($this->cards->say('sure'), Cards::rows([$this->cards->button("h:$extension:$action:$data", 'yes', 'Danger')])));
+        }
+        $language = Bot::language($user->language);
+        if ($then === 't') {
+            $label = Text::cut(Kinds::say($extension, "action.$action", $language), 45);
+
+            return ['type' => 'Modal', 'modal' => ['custom_id' => "ht:$extension:$action:$data", 'title' => $label, 'components' => [
+                ['type' => 'Field', 'label' => $label, 'component' => ['type' => 'TextInput', 'custom_id' => 'text', 'style' => 'Paragraph', 'max_length' => 4000]],
+            ]]];
+        }
+        $text = null;
+        foreach ($form ? (array) ($this->asked['modal']['fields'] ?? []) : [] as $field) {
+            if (($field['custom_id'] ?? null) === 'text' && is_string($field['value'] ?? null)) {
+                $text = mb_substr(mb_scrub($field['value']), 0, 4000);
+            }
+        }
+        $said = (string) ($text === null ? $class::zrzur($user, $action, $data, $language) : $class::zrzur($user, $action, $data, $language, $text));
+        Entry::command("$extension.$action", $user->username, null);
+
+        return $this->private(Cards::message(Text::cut(Text::quiet($said), 2000)));
+    }
+
+    /** The command behind a click, for the limits of commands and for the log. */
+    private const array CLICKS = ['l' => 'servers', 'open' => 'server', 'c' => 'server', 'g' => 'server', 'a' => 'server', 'y' => 'server', 'o' => 'console', 'm' => 'console', 'p' => 'players', 'b' => 'backup', 's' => 'schedule', 'sr' => 'schedule', 'sy' => 'schedule', 'z' => 'menu'];
+
+    /** What the log of the panel's page shows: who asked for what, and why not. */
+    private function noteDown(?string $reason = null): void
+    {
+        $type = $this->asked['type'] ?? null;
+        if ($type === 'Command') {
+            $word = (string) ($this->asked['command']['name'] ?? '');
+            $server = $this->option('server');
+        } else {
+            $parts = explode(':', (string) ($this->asked['component']['custom_id'] ?? $this->asked['modal']['custom_id'] ?? ''));
+            // Looking again is not worth a line; doing something is.
+            if ($reason === null && ! ($type === 'ModalSubmit' || in_array($parts[0], ['y', 'b', 'sy'], true) || ($parts[0] === 'a' && ($parts[1] ?? '') === 'start'))) {
+                return;
+            }
+            $signal = in_array($parts[0], ['a', 'y'], true);
+            $word = $type === 'ModalSubmit' ? 'console' : ($signal ? (string) ($parts[1] ?? '') : (self::CLICKS[$parts[0]] ?? $parts[0]));
+            $server = $parts[$signal ? 2 : 1] ?? '';
+        }
+        $link = People::linked($this->zrzur);
+        $found = is_string($server) && $server !== '' && $link?->user !== null ? People::server($link->user, $server) : null;
+        Entry::command($word, $link?->user?->username ?? $this->name(), $found?->id, $reason);
+    }
+
+    /**
+     * A private message to this person.
+     *
+     * @param  array<string, string|int>  $names
+     * @return array<string, mixed>
+     */
+    public function tell(string $word, array $names = []): array
+    {
+        if (($this->asked['type'] ?? null) === 'Autocomplete') {
+            return ['type' => 'AutocompleteResult', 'choices' => []];
+        }
+
+        return $this->private(Cards::message($this->cards->say($word, $names)));
+    }
+
+    /** @return array<string, mixed>|Later */
+    private function command(): array|Later
+    {
+        $name = $this->asked['command']['name'] ?? null;
+        // Whoever wants to be forgotten always can, wherever they ask.
+        if ($name === 'unlink') {
+            return $this->unlink();
+        }
+        $this->here((string) $name);
+        if ($name === 'link') {
+            return $this->link();
+        }
+        $link = $this->who();
+        $user = $link->user;
+        $show = $this->option('show') === true;
+        if ($name === 'servers') {
+            return $this->servers($user, 1, $show);
+        }
+        $server = People::server($user, (string) $this->option('server')) ?? throw new Refused('no_server');
+
+        return match ($name) {
+            'server' => $show ? $this->later(fn (): array => $this->cards->shared($server, Reading::of($server), Bot::showsAddress()), false) : $this->card($link, $server),
+            'console' => $this->console($link, $server, $this->text($this->option('command'))),
+            'players' => $this->players($user, $server),
+            'backup' => $this->backup($link, $server, $this->text($this->option('name'))),
+            'schedule' => $this->schedule($user, $server, $this->text($this->option('schedule'))),
+            default => throw new Refused('unknown'),
+        };
+    }
+
+    /** @return array<string, mixed>|Later */
+    private function click(): array|Later
+    {
+        $id = $this->asked['component']['custom_id'] ?? '';
+        $parts = explode(':', is_string($id) ? $id : '');
+        $chosen = $this->asked['component']['values'][0] ?? '';
+        $chosen = is_string($chosen) ? $chosen : '';
+        if ($parts[0] === 'u') {
+            return $this->forget();
+        }
+        if ($parts[0] === 'x') {
+            return $this->change(Cards::message($this->cards->say('nothing_done')));
+        }
+        $this->here(self::CLICKS[$parts[0]] ?? '');
+        $link = $this->who();
+        $user = $link->user;
+        if ($parts[0] === 'l') {
+            return $this->servers($user, (int) ($parts[1] ?? 1), false);
+        }
+        $signal = $parts[1] ?? '';
+        $which = match ($parts[0]) {
+            'open' => $chosen,
+            'a', 'y' => $parts[2] ?? '',
+            default => $parts[1] ?? '',
+        };
+        $server = People::server($user, $which) ?? throw new Refused('no_server');
+
+        return match ($parts[0]) {
+            'open', 'c', 'g' => $this->card($link, $server),
+            'a' => $signal === 'start' ? $this->power($link, $server, $signal) : $this->sure($user, $server, $signal),
+            'y' => $this->power($link, $server, $signal),
+            'o' => $this->console($link, $server, null),
+            'm' => $this->form($user, $server),
+            'p' => $this->players($user, $server),
+            'b' => $this->backup($link, $server, null),
+            's' => $this->schedule($user, $server, null),
+            'sr' => $this->schedule($user, $server, $chosen),
+            'sy' => $this->run($link, $server, $parts[2] ?? ''),
+            default => throw new Refused('unknown'),
+        };
+    }
+
+    /** @return array<string, mixed>|Later */
+    private function submitted(): array|Later
+    {
+        $parts = explode(':', (string) ($this->asked['modal']['custom_id'] ?? ''));
+        $this->here($parts[0] === 'mf' ? 'console' : '');
+        $link = $this->who();
+        if ($parts[0] !== 'mf') {
+            throw new Refused('unknown');
+        }
+        $server = People::server($link->user, $parts[1] ?? '') ?? throw new Refused('no_server');
+        $command = null;
+        foreach ((array) ($this->asked['modal']['fields'] ?? []) as $field) {
+            if (($field['custom_id'] ?? null) === 'command') {
+                $command = $this->text($field['value'] ?? null);
+            }
+        }
+
+        return $this->console($link, $server, $command);
+    }
+
+    /** @return list<array{name: string, value: string}> */
+    private function choices(): array
+    {
+        if (($this->asked['server_id'] ?? null) !== Bot::text('server_id') || ! RateLimiter::attempt("zrzurbot:words:$this->zrzur", self::MOST_WORDS, static fn () => true)) {
+            return [];
+        }
+        try {
+            $this->here();
+            $user = $this->who(false)->user;
+        } catch (Refused) {
+            return [];
+        }
+        $focused = $this->asked['command']['focused'] ?? '';
+        $typed = (string) preg_replace('/^.*\(([0-9a-f]{8})\)$/su', '$1', trim((string) $this->option((string) $focused)));
+        if ($focused === 'server') {
+            $needs = ['console' => 'console', 'backup' => 'backup', 'schedule' => 'schedule'][$this->asked['command']['name'] ?? ''] ?? 'view';
+
+            return People::servers($user, Text::cut($typed, 100))->limit(60)->get()
+                ->filter(fn (Server $server): bool => People::may($user, $server, $needs))->take(25)
+                ->map(fn (Server $server): array => ['name' => Text::label($server->name, 80)." ($server->uuidShort)", 'value' => $server->uuidShort])->values()->all();
+        }
+        if ($focused === 'schedule') {
+            $server = People::server($user, (string) $this->option('server'));
+            if ($server === null || ! People::may($user, $server, 'schedule')) {
+                return [];
+            }
+
+            return $server->schedules()->orderBy('name')->get()->filter(fn (Schedule $one): bool => $typed === '' || mb_stripos($one->name, $typed) !== false)->take(25)
+                ->map(fn (Schedule $one): array => ['name' => Text::label($one->name, 100), 'value' => $one->hashid])->values()->all();
+        }
+
+        return [];
+    }
+
+    /** @return array<string, mixed> */
+    private function link(): array
+    {
+        $link = People::linked($this->zrzur);
+        if ($link !== null) {
+            return $this->tell('linked_already', ['name' => Text::name((string) $link->user?->username)]);
+        }
+        $code = Codes::make($this->zrzur, $this->name(), (string) $this->asked['_id'], (string) ($this->asked['token'] ?? ''));
+
+        return $this->private(Cards::message(
+            $this->cards->say('link_text', ['number' => $code['number'], 'minutes' => Codes::MINUTES]),
+            Cards::rows([$this->cards->go(Bot::link('/extensions/zrzurbot/link#code='.$code['code']), 'link_open')]),
+        ));
+    }
+
+    /** @return array<string, mixed> */
+    private function unlink(): array
+    {
+        if (People::linked($this->zrzur) === null) {
+            return $this->tell('not_linked_yet');
+        }
+
+        return $this->private(Cards::message($this->cards->say('unlink_ask'), Cards::rows([$this->cards->button('u', 'unlink', 'Danger'), $this->cards->button('x', 'cancel')])));
+    }
+
+    /** @return array<string, mixed> */
+    private function forget(): array
+    {
+        $link = People::linked($this->zrzur);
+        if ($link !== null) {
+            $end = static fn () => LinkController::end($link);
+            $link->user === null ? $end() : Byline::as($link->user, '@'.$link->name, $end);
+        }
+
+        return $this->change(Cards::message($this->cards->say('unlinked')));
+    }
+
+    private function servers(User $user, int $page, bool $show): Later
+    {
+        $all = People::servers($user)->count();
+        if ($all === 0) {
+            throw new Refused('no_servers');
+        }
+        $pages = (int) ceil($all / Cards::PAGE);
+        $page = max(1, min($pages, $page));
+
+        return $this->later(function () use ($user, $page, $pages, $show): array {
+            $servers = People::servers($user)->forPage($page, Cards::PAGE)->get();
+            $silent = $states = [];
+            foreach ($servers as $server) {
+                $states[$server->id] = Reading::of($server, silent: $silent);
+            }
+            $list = $this->cards->list($servers, $states, $page, $pages);
+
+            return $show ? Cards::plain($list) : $list;
+        }, ! $show);
+    }
+
+    private function card(Link $link, Server $server): Later
+    {
+        return $this->later(fn (): array => $this->cards->server($link->user, $server, Reading::of($server, true)));
+    }
+
+    /** @return array<string, mixed> */
+    private function sure(User $user, Server $server, string $signal): array
+    {
+        if (! in_array($signal, ['stop', 'restart', 'kill'], true) || ! People::may($user, $server, $signal)) {
+            throw new Refused('no_right');
+        }
+
+        return $this->change($this->cards->ask($server, $signal));
+    }
+
+    private function power(Link $link, Server $server, string $signal): Later
+    {
+        if (! in_array($signal, ['start', 'stop', 'restart', 'kill'], true)) {
+            throw new Refused('unknown');
+        }
+        $this->allow($link->user, $server, $signal);
+
+        return $this->later(function (Closure $show) use ($link, $server, $signal): array {
+            Act::power($link, $server, $signal);
+            $note = $this->cards->say("did_$signal");
+            $aim = in_array($signal, ['start', 'restart'], true) ? 'running' : 'offline';
+            // Show each step, for a few seconds. Afterwards there is the button to look again.
+            $last = '';
+            $now = null;
+            for ($i = 0; $i < 6; $i++) {
+                usleep(1_500_000);
+                $now = Reading::of($server, true);
+                if ($now->state === $aim && ($signal !== 'restart' || $i > 0)) {
+                    break;
+                }
+                if ($now->state !== $last && $i < 5) {
+                    $show($this->cards->server($link->user, $server, $now, $note));
+                    $last = $now->state;
+                }
+            }
+
+            return $this->cards->server($link->user, $server, $now, $note);
+        });
+    }
+
+    private function console(Link $link, Server $server, ?string $command): Later
+    {
+        $reads = People::may($link->user, $server, 'console');
+        if ($command !== null) {
+            $this->allow($link->user, $server, 'command');
+        } elseif (! $reads) {
+            throw new Refused('no_right');
+        }
+
+        return $this->later(function () use ($link, $server, $command, $reads): array {
+            $note = '';
+            if ($command !== null) {
+                Act::command($link, $server, $command);
+                $note = $this->cards->say('did_command', ['command' => Text::name($command, 200)]);
+                if (! $reads) {
+                    return Cards::message($note);
+                }
+                usleep(1_200_000);
+            }
+
+            return $this->cards->console($link->user, $server, Act::lines($link, $server), $note);
+        });
+    }
+
+    /** @return array<string, mixed> */
+    private function form(User $user, Server $server): array
+    {
+        if (! People::may($user, $server, 'command')) {
+            throw new Refused('no_right');
+        }
+
+        return $this->cards->form($server);
+    }
+
+    private function players(User $user, Server $server): Later
+    {
+        if (! People::may($user, $server, 'players')) {
+            throw new Refused('no_right');
+        }
+
+        return $this->later(fn (): array => $this->cards->players($server, Players::of($server, true)));
+    }
+
+    private function backup(Link $link, Server $server, ?string $name): Later
+    {
+        $this->allow($link->user, $server, 'backup');
+
+        return $this->later(function () use ($link, $server, $name): array {
+            $made = Act::backup($link, $server, $name);
+
+            return $this->cards->server($link->user, $server, Reading::of($server), $this->cards->say('did_backup', ['name' => Text::name($made)]));
+        });
+    }
+
+    /** @return array<string, mixed> */
+    private function schedule(User $user, Server $server, ?string $which): array
+    {
+        if (! People::may($user, $server, 'schedule')) {
+            throw new Refused('no_right');
+        }
+        $message = $which === null
+            ? $this->cards->schedules($server, $server->schedules()->orderBy('name')->limit(25)->get())
+            : $this->cards->askSchedule($server, $this->find($server, $which));
+
+        return $this->change($message);
+    }
+
+    private function run(Link $link, Server $server, string $which): Later
+    {
+        $this->allow($link->user, $server, 'schedule');
+        $schedule = $this->find($server, $which);
+
+        return $this->later(function () use ($link, $server, $schedule): array {
+            Act::schedule($link, $server, $schedule);
+
+            return $this->cards->server($link->user, $server, Reading::of($server), $this->cards->say('did_schedule', ['schedule' => Text::name($schedule->name)]));
+        });
+    }
+
+    private function find(Server $server, string $which): Schedule
+    {
+        $id = app('hashids')->decode($which)[0] ?? 0;
+
+        return $server->schedules()->whereKey($id)->first() ?? $server->schedules()->where('name', $which)->first() ?? throw new Refused('schedule_gone');
+    }
+
+    /** The limits the owner of the panel set for the chat: channels and roles. */
+    private function here(string $command = ''): void
+    {
+        // The private chat has no channel to limit. A limit to roles still counts: the roles are asked of the chat server.
+        $private = $this->inPrivate();
+        $needs = Bot::many('roles') !== [] || (in_array($command, Bot::COMMANDS, true) && Bot::commandRule($command)['roles'] !== []);
+        $roles = $private ? ($needs ? $this->rolesThere() : []) : (array) ($this->asked['member']['roles'] ?? []);
+        if (in_array($command, Bot::COMMANDS, true)) {
+            $rule = Bot::commandRule($command);
+            if (! $rule['on']) {
+                throw new Refused('off');
+            }
+            if (! $private && $rule['channels'] !== [] && ! in_array($this->asked['channel_id'] ?? null, $rule['channels'], true)) {
+                throw new Refused('not_here');
+            }
+            if ($rule['roles'] !== [] && array_intersect($rule['roles'], $roles) === []) {
+                throw new Refused('not_your_role');
+            }
+        }
+        $channels = Bot::many('channels');
+        if (! $private && $channels !== [] && ! in_array($this->asked['channel_id'] ?? null, $channels, true)) {
+            throw new Refused('not_here');
+        }
+        $allowed = Bot::many('roles');
+        if ($allowed !== [] && array_intersect($allowed, $roles) === []) {
+            throw new Refused('not_your_role');
+        }
+    }
+
+    /** @return list<string> what this person wears on the chat server; nothing for somebody who is not on it */
+    private function rolesThere(): array
+    {
+        try {
+            return array_values(array_filter((array) (Api::bot()->member(Bot::text('server_id'), $this->zrzur)['roles'] ?? []), is_string(...)));
+        } catch (ApiProblem) {
+            return [];
+        }
+    }
+
+    /** The person of the panel behind this person in the chat, looked up now. */
+    private function who(bool $note = true): Link
+    {
+        $link = People::linked($this->zrzur);
+        if ($link?->user === null) {
+            throw new Refused('not_linked');
+        }
+        if (People::needsTwoFactor($link->user)) {
+            throw new Refused('two_factor');
+        }
+        if ($note && ($link->used_at === null || $link->used_at->lt(now()->subMinutes(5)) || $link->name !== $this->name())) {
+            $link->update(['used_at' => now(), 'name' => $this->name()]);
+        }
+
+        return $link;
+    }
+
+    /** The right, and not too often. */
+    private function allow(User $user, Server $server, string $action): void
+    {
+        if (! People::may($user, $server, $action)) {
+            throw new Refused('no_right');
+        }
+        if (! RateLimiter::attempt("zrzurbot:act:$this->zrzur", self::MOST_ACTS, static fn () => true)) {
+            throw new Refused('slow');
+        }
+    }
+
+    private function name(): string
+    {
+        return Text::label((string) ($this->asked['user']['username'] ?? ''), 60);
+    }
+
+    private function option(string $name): mixed
+    {
+        foreach ((array) ($this->asked['command']['options'] ?? []) as $option) {
+            if (is_array($option) && ($option['name'] ?? null) === $name && is_scalar($option['value'] ?? null)) {
+                return $option['value'];
+            }
+        }
+
+        return null;
+    }
+
+    /** One line without control characters, or null for nothing. */
+    private function text(mixed $value): ?string
+    {
+        $value = is_string($value) ? trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', mb_scrub($value))) : '';
+
+        return $value === '' ? null : mb_substr($value, 0, 500);
+    }
+
+    /**
+     * @param  array<string, mixed>  $message
+     * @return array<string, mixed>
+     */
+    private function private(array $message): array
+    {
+        return ['type' => 'Message', 'data' => $message + ['ephemeral' => true]];
+    }
+
+    /**
+     * A click in a private message changes that message. A click in a message for everybody gets a private answer and leaves the message alone.
+     *
+     * @param  array<string, mixed>  $message
+     * @return array<string, mixed>
+     */
+    private function change(array $message): array
+    {
+        return $this->own() ? ['type' => 'UpdateMessage', 'data' => $message] : $this->private($message);
+    }
+
+    /** @param Closure(Closure): array<string, mixed> $work */
+    private function later(Closure $work, bool $private = true): Later
+    {
+        return new Later($this->own() ? ['type' => 'DeferredUpdate'] : ['type' => 'DeferredMessage', 'data' => ['ephemeral' => $private]], $work);
+    }
+
+    private function own(): bool
+    {
+        return ($this->asked['message_ephemeral'] ?? false) === true;
+    }
+}
