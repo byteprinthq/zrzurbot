@@ -3,6 +3,8 @@
 Look after your game servers from your [Zrzur](https://zrzur.com) chat server: commands, buttons, cards that keep themselves up to date, and a
 message when something goes wrong. No program runs anywhere: Zrzur asks your panel, and your panel answers.
 
+Made by [Zrzur](https://zrzur.com), part of [Byteprint](https://github.com/byteprinthq): extensions and a new look for Pterodactyl v2.
+
 ![The page Zrzur Bot of a connected bot](art/page.webp)
 
 ## What you get
@@ -234,11 +236,14 @@ Otherwise its tables (`zrzurbot_*`) stay in the database. They hold no token and
 `node scripts/words.mjs` checks the languages. `tests/run.sh <container>` runs the unit tests and then everything against a pretended Zrzur on a
 test panel. It starts and stops a server there, so never use it on a panel people need.
 
-By Zrzur.
+## Made by Zrzur
+
+This is part of [Byteprint](https://github.com/byteprinthq), a volunteer project by [Zrzur](https://zrzur.com), the open-source group chat for friends and communities.
+Questions and wishes: the issues here, or the [Zrzur server](https://zrzur.cc/zrzur).
 
 ## Licence
 
-[PolyForm Perimeter 1.0.0](LICENSE). Copyright (c) 2026 Zrzur. In plain words (the licence itself is what counts):
+[PolyForm Perimeter 1.0.0](LICENSE). Copyright (c) 2026 [Zrzur](https://zrzur.com). In plain words (the licence itself is what counts):
 
 - You may use it for free, also on a panel you earn money with.
 - You may read the code, change it for yourself, and send changes back.
