@@ -23,7 +23,7 @@ final class Answer
     {
         $type = $asked['type'] ?? null;
         $pressed = (string) ($asked['component']['custom_id'] ?? '');
-        $form = str_starts_with($pressed, 'm:') || (str_starts_with($pressed, 'h:') && str_ends_with($pressed, ':t'));
+        $form = str_starts_with($pressed, 'm:') || str_starts_with($pressed, 'wm:') || (str_starts_with($pressed, 'h:') && str_ends_with($pressed, ':t'));
         $shown = in_array(['name' => 'show', 'value' => true], array_map(static fn (mixed $one): array => ['name' => $one['name'] ?? null, 'value' => $one['value'] ?? null], (array) ($asked['command']['options'] ?? [])), true);
         if (! in_array($type, ['Command', 'Component', 'ModalSubmit', 'Start'], true) || $form || $shown) {
             return null;
@@ -49,6 +49,46 @@ final class Answer
 
             return;
         }
+        self::place($asked, $first, $answer);
+    }
+
+    /**
+     * What the listener says when a real first answer takes too long.
+     *
+     * @param  array<string, mixed>  $asked
+     * @return array<string, mixed>
+     */
+    public static function instead(array $asked): array
+    {
+        return match (true) {
+            ($asked['type'] ?? null) === 'Autocomplete' => ['type' => 'AutocompleteResult', 'choices' => []],
+            ($asked['message_ephemeral'] ?? false) === true && ($asked['type'] ?? null) === 'Component' => ['type' => 'DeferredUpdate'],
+            // Only for this person, also where they wanted to show it: a no must not stand in the channel.
+            default => ['type' => 'DeferredMessage', 'data' => ['ephemeral' => true]],
+        };
+    }
+
+    /**
+     * The real answer after instead(). A form can only be a first answer, so the person has to press again.
+     *
+     * @param  array<string, mixed>  $asked
+     * @param  array<string, mixed>  $answer
+     */
+    public static function late(array $asked, array $answer): void
+    {
+        if (($asked['type'] ?? null) === 'Autocomplete') {
+            return;
+        }
+        self::place($asked, self::instead($asked), ($answer['type'] ?? null) === 'Modal' ? (new Conversation($asked))->tell('late') : $answer);
+    }
+
+    /**
+     * @param  array<string, mixed>  $asked
+     * @param  array<string, mixed>  $first
+     * @param  array<string, mixed>  $answer
+     */
+    private static function place(array $asked, array $first, array $answer): void
+    {
         $id = (string) $asked['_id'];
         $key = (string) ($asked['token'] ?? '');
         $message = (array) ($answer['data'] ?? []);
@@ -98,12 +138,12 @@ final class Answer
             try {
                 $message = $work($finish);
             } catch (Refused $no) {
-                $message = Cards::message($talk->cards->say($no->word, $no->names));
+                $message = $talk->sorry($no->word, $no->names);
             } catch (ApiProblem $problem) {
                 throw $problem;
             } catch (Throwable $problem) {
                 report($problem);
-                $message = Cards::message($talk->cards->say('failed'));
+                $message = $talk->sorry('failed');
             }
             try {
                 $finish($message);
@@ -112,7 +152,7 @@ final class Answer
                     throw $problem;
                 }
                 // Zrzur refuses some texts, such as a known fraud address in a console line. Then say at least that.
-                $finish(Cards::message($talk->cards->say($problem->type === 'BlockedLink' ? 'text_refused' : 'not_shown')));
+                $finish($talk->sorry($problem->type === 'BlockedLink' ? 'text_refused' : 'not_shown'));
             }
         } catch (Throwable $problem) {
             Log::notice('Zrzur Bot: an answer did not arrive', ['why' => $problem instanceof ApiProblem ? $problem->getMessage() : $problem::class]);
@@ -122,6 +162,9 @@ final class Answer
     /** When Zrzur was last here, at most once a minute. */
     public static function note(bool $ping): void
     {
+        if (Bot::$own !== null) {
+            return;
+        }
         $settings = Bot::settings();
         $now = time();
         $new = [];

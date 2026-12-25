@@ -10,28 +10,38 @@ final class Commands
     /** @return list<array<string, mixed>> only what the owner allows */
     public static function all(): array
     {
-        $server = ['type' => 'String', 'name' => 'server', 'required' => true, 'autocomplete' => true, 'max_length' => 200] + self::text('o_server');
+        // The bot of one server knows which one is meant.
+        $server = Bot::$own !== null ? [] : [['type' => 'String', 'name' => 'server', 'required' => true, 'autocomplete' => true, 'max_length' => 200] + self::text('o_server')];
         $show = ['type' => 'Boolean', 'name' => 'show'] + self::text('o_show');
         $commands = [
+            ['name' => 'help'] + self::text('c_help'),
             ['name' => 'link'] + self::text('c_link'),
             ['name' => 'unlink'] + self::text('c_unlink'),
-            ['name' => 'servers', 'options' => [$show]] + self::text('c_servers'),
-            ['name' => 'server', 'options' => [$server, $show]] + self::text('c_server'),
+            ...(Bot::$own !== null ? [] : [['name' => 'servers', 'options' => [$show]] + self::text('c_servers')]),
+            ['name' => 'server', 'options' => [...$server, $show]] + self::text('c_server'),
         ];
         $commands = array_values(array_filter($commands, static fn (array $one): bool => $one['name'] === 'unlink' || Bot::commandRule($one['name'])['on']));
         $may = Bot::actions();
         if (array_intersect(['console', 'command'], $may) !== []) {
             $write = in_array('command', $may, true) ? [['type' => 'String', 'name' => 'command', 'max_length' => 500] + self::text('o_command')] : [];
-            $commands[] = ['name' => 'console', 'options' => [$server, ...$write]] + self::text('c_console');
+            $commands[] = ['name' => 'console', 'options' => [...$server, ...$write]] + self::text('c_console');
         }
         if (in_array('players', $may, true)) {
-            $commands[] = ['name' => 'players', 'options' => [$server]] + self::text('c_players');
+            $commands[] = ['name' => 'players', 'options' => $server] + self::text('c_players');
         }
-        if (in_array('backup', $may, true)) {
-            $commands[] = ['name' => 'backup', 'options' => [$server, ['type' => 'String', 'name' => 'name', 'max_length' => 100] + self::text('o_name')]] + self::text('c_backup');
+        if (array_intersect(['backup', 'restore'], $may) !== []) {
+            $commands[] = ['name' => 'backup', 'options' => [...$server, ['type' => 'String', 'name' => 'name', 'max_length' => 100] + self::text('o_name')]] + self::text('c_backup');
         }
         if (in_array('schedule', $may, true)) {
-            $commands[] = ['name' => 'schedule', 'options' => [$server, ['type' => 'String', 'name' => 'schedule', 'autocomplete' => true, 'max_length' => 200] + self::text('o_schedule')]] + self::text('c_schedule');
+            $commands[] = ['name' => 'schedule', 'options' => [...$server, ['type' => 'String', 'name' => 'schedule', 'autocomplete' => true, 'max_length' => 200] + self::text('o_schedule')]] + self::text('c_schedule');
+        }
+        if (Bot::$own === null) {
+            if (Bot::commandRule('status')['on']) {
+                $commands[] = ['name' => 'status'] + self::text('c_status');
+            }
+            if (Bot::commandRule('tickets')['on'] && Tickets::there()) {
+                $commands[] = ['name' => 'tickets'] + self::text('c_tickets');
+            }
         }
 
         return $commands;
@@ -40,6 +50,11 @@ final class Commands
     public static function register(): void
     {
         Api::bot()->commands(Bot::text('bot_id'), Bot::text('server_id'), self::all());
+        if (Bot::$own !== null) {
+            Bot::$own->update(['mark' => self::mark()]);
+
+            return;
+        }
         Bot::settings()->setMany(['commands' => self::mark(), 'commands_at' => time()]);
     }
 

@@ -22,7 +22,7 @@ final class Send
 
     public static function run(): void
     {
-        if (! Bot::ready()) {
+        if (! Bot::speaks()) {
             return;
         }
         $lock = Cache::lock('zrzurbot:send', 90);
@@ -104,7 +104,8 @@ final class Send
     {
         $message = ['content' => $content];
         if ($rule->channel_id !== null) {
-            Api::bot()->send($rule->channel_id, $message, $once);
+            $own = $rule->own_id === null ? null : Own::query()->with('server')->find($rule->own_id) ?? throw new Unusable('This bot is gone.');
+            Own::as($own, static fn () => Api::bot()->send($rule->channel_id, $message, $once));
 
             return;
         }

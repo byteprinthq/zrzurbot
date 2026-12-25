@@ -1,23 +1,25 @@
 import { Button, Card, Checkbox, Dialog, Input, Select, Spinner, Switch } from '@pterodactyl/sdk';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
-import { addPost, changePost, findServers, getPlaces, getPosts, type Named, type Post, postAgain, removePost, type What } from './api';
+import { findServers, type Named, type Post, postsApi, type What } from './api';
 import { Dot, Field, Problem, Sure, type Tone, useWork } from './parts';
 import { ago, useWords } from './words';
 
 const tones: Record<string, Tone> = { running: 'good', starting: 'wait', stopping: 'wait', offline: 'bad' };
 const alerts = ['down', 'backup', 'disk'] as const;
 
-export default function Posts() {
+/** `own`: the uuid of the server whose own bot writes them; without it the panel's bot. */
+export default function Posts({ own }: { own?: string }) {
     const { t, locale } = useWords();
     const client = useQueryClient();
     const { busy, work } = useWork();
+    const api = postsApi(own);
     const [open, setOpen] = useState<Post | 'new' | null>(null);
     const [away, setAway] = useState<Post | null>(null);
     const [again, setAgain] = useState<number | null>(null);
-    const posts = useQuery({ queryKey: ['zbot', 'posts'], queryFn: getPosts, refetchInterval: 60_000 });
-    const places = useQuery({ queryKey: ['zbot', 'places'], queryFn: getPlaces, staleTime: 30_000 });
-    const set = (next: Post[]) => client.setQueryData(['zbot', 'posts'], next);
+    const posts = useQuery({ queryKey: ['zbot', 'posts', own], queryFn: api.list, refetchInterval: 60_000 });
+    const places = useQuery({ queryKey: own ? ['zbot', 'own', own, 'places'] : ['zbot', 'places'], queryFn: api.places, staleTime: 30_000 });
+    const set = (next: Post[]) => client.setQueryData(['zbot', 'posts', own], next);
     const channel = (post: Post) => {
         const found = places.data?.channels.find(({ id }) => id === post.channel);
         return found ? `#${found.name}` : places.data ? t('no_channel') : '';
@@ -42,8 +44,8 @@ export default function Posts() {
                                 <p className='zbot:flex zbot:items-center zbot:gap-2 zbot:text-sm zbot:font-medium'>
                                     <Dot tone={(post.state && tones[post.state]) || 'none'} />
                                     <span className='zbot:min-w-0 zbot:wrap-anywhere'>
-                                        <bdi>{post.server.name}</bdi>{'  '}
-                                        <bdi className='zbot:font-normal zbot-quiet'>{channel(post)}</bdi>
+                                        {!own && <><bdi>{post.server.name}</bdi>{'  '}</>}
+                                        <bdi className={own ? '' : 'zbot:font-normal zbot-quiet'}>{channel(post)}</bdi>
                                     </span>
                                 </p>
                                 <ul className='zbot:mt-1 zbot:flex zbot:flex-wrap zbot:gap-x-4 zbot:ps-4 zbot:text-xs zbot-quiet' title={post.shown ? ago(post.shown, locale) : undefined}>
@@ -52,7 +54,7 @@ export default function Posts() {
                                 {post.problem && <p className='zbot:mt-1 zbot:flex zbot:items-center zbot:gap-2 zbot:text-xs'><Dot tone='bad' />{problem(post)}</p>}
                             </div>
                             <div className='zbot:flex zbot:flex-wrap zbot:gap-2'>
-                                {post.problem && <Button size='small' isLoading={busy && again === post.id} onClick={() => { setAgain(post.id); void work(async () => set(await postAgain(post.id))); }}>{t('post_again')}</Button>}
+                                {post.problem && <Button size='small' isLoading={busy && again === post.id} onClick={() => { setAgain(post.id); void work(async () => set(await api.again(post.id))); }}>{t('post_again')}</Button>}
                                 <Button size='small' isSecondary onClick={() => setOpen(post)}>{t('change')}</Button>
                                 <Button size='small' isSecondary onClick={() => setAway(post)}>{t('remove')}</Button>
                             </div>
@@ -60,7 +62,7 @@ export default function Posts() {
                     ))}
                 </ul>
             )}
-            {open && <Edit post={open === 'new' ? null : open} channels={places.data?.channels ?? []} onSaved={set} onClose={() => setOpen(null)} />}
+            {open && <Edit own={own} post={open === 'new' ? null : open} channels={places.data?.channels ?? []} onSaved={set} onClose={() => setOpen(null)} />}
             {away && (
                 <Sure
                     title={t('post_remove_ask')}
@@ -68,32 +70,33 @@ export default function Posts() {
                     yes={t('remove')}
                     busy={busy}
                     onClose={() => setAway(null)}
-                    onYes={() => void work(async () => { await removePost(away.id); await posts.refetch(); }).then((gone) => gone && setAway(null))}
+                    onYes={() => void work(async () => { await api.remove(away.id); await posts.refetch(); }).then((gone) => gone && setAway(null))}
                 />
             )}
         </Card>
     );
 }
 
-function Edit({ post, channels, onSaved, onClose }: { post: Post | null; channels: Named[]; onSaved: (posts: Post[]) => void; onClose: () => void }) {
+function Edit({ own, post, channels, onSaved, onClose }: { own?: string; post: Post | null; channels: Named[]; onSaved: (posts: Post[]) => void; onClose: () => void }) {
     const { t, dir } = useWords();
     const id = useId();
     const { busy, work } = useWork();
+    const api = postsApi(own);
     const [search, setSearch] = useState('');
     const [server, setServer] = useState<Named | null>(null);
     const [channel, setChannel] = useState<string | null>(null);
     const [what, setWhat] = useState<What>(post ? { card: post.card, address: post.address, every: post.every, alerts: post.alerts } : { card: true, address: false, every: 5, alerts: ['down', 'backup', 'disk'] });
-    const { data } = useQuery({ queryKey: ['zbot', 'servers', search], queryFn: () => findServers(search), enabled: !post, placeholderData: (before) => before });
+    const { data } = useQuery({ queryKey: ['zbot', 'servers', search], queryFn: () => findServers(search), enabled: !post && !own, placeholderData: (before) => before });
     const found = [...(server && !data?.some((one) => one.id === server.id) ? [server] : []), ...(data ?? [])];
     const names = { down: t('alert_down'), backup: t('alert_backup'), disk: t('alert_disk') };
-    const save = () => work(async () => onSaved(post ? await changePost(post.id, what) : await addPost(server?.id ?? '', channel ?? '', what)), t('saved')).then((good) => good && onClose());
+    const save = () => work(async () => onSaved(post ? await api.change(post.id, what) : await api.add(server?.id ?? '', channel ?? '', what)), t('saved')).then((good) => good && onClose());
 
     return (
         <Dialog open onClose={onClose} title={t(post ? 'post_change' : 'post_new')} preventExternalClose={busy} hideCloseIcon>
             <div dir={dir} className='zbot-dialog zbot:grid zbot:gap-4'>
                 {!post && (
                     <>
-                        <Field label={t('post_server')} htmlFor={`${id}-server`}>
+                        {!own && <Field label={t('post_server')} htmlFor={`${id}-server`}>
                             <Select
                                 id={`${id}-server`}
                                 value={server?.id}
@@ -104,7 +107,7 @@ function Edit({ post, channels, onSaved, onClose }: { post: Post | null; channel
                                 searchPlaceholder={t('search')}
                                 emptyMessage={t('none_found')}
                             />
-                        </Field>
+                        </Field>}
                         <Field label={t('post_channel')} htmlFor={`${id}-channel`}>
                             <Select
                                 id={`${id}-channel`}
@@ -132,7 +135,7 @@ function Edit({ post, channels, onSaved, onClose }: { post: Post | null; channel
             </div>
             <Dialog.Footer>
                 <Button isSecondary disabled={busy} onClick={onClose}>{t('cancel')}</Button>
-                <Button isLoading={busy} disabled={(!post && (!server || !channel)) || (!what.card && what.alerts.length === 0)} onClick={() => void save()}>{t(post ? 'save' : 'post_add')}</Button>
+                <Button isLoading={busy} disabled={(!post && ((!own && !server) || !channel)) || (!what.card && what.alerts.length === 0)} onClick={() => void save()}>{t(post ? 'save' : 'post_add')}</Button>
             </Dialog.Footer>
         </Dialog>
     );

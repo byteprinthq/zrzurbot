@@ -40,6 +40,8 @@ register_shutdown_function(function () use ($private): void {
 
 
 $dir = __DIR__;
+// Other ids in every run: a press seen in the last quarter of an hour is not answered again.
+$run = '01A'.substr(str_shuffle('BCDEFGHJKMNPQRSTVWXYZ'), 0, 2);
 $part = fn (string $name) => print "- $name\n";
 $until = function (callable $fine, int $seconds): bool {
     $end = microtime(true) + $seconds;
@@ -52,7 +54,7 @@ $until = function (callable $fine, int $seconds): bool {
 
     return false;
 };
-$listeners = fn (): array => array_values(array_filter(array_map(intval(...), explode("\n", (string) shell_exec("ps -o pid,args | grep 'artisan zrzurbot:listen' | grep -v -e grep -e ' sh -c'"))), static fn (int $pid): bool => $pid > 0));
+$listeners = listeners(...);
 $start = fn () => exec('cd /app && nohup php artisan zrzurbot:listen >/dev/null 2>&1 &');
 
 $part('nothing to do, nothing started');
@@ -63,13 +65,26 @@ $is('with a token the listener is wanted', ZrzurBot\Work::listen());
 
 $part('over the socket');
 $is('the servers come from the first answer', (ZrzurBot\Gateway::servers()[0]['name'] ?? null) === 'Pretended');
+// Reading the servers above was a sign-in too.
+$signed = fn (): int => strlen((string) @file_get_contents("$dir/signed"));
+$before = $signed();
+$began = microtime(true);
 $start();
-$is('it signs in', $until(fn () => ZrzurBot\Gateway::listening(), 30));
+// How long PHP needs to start says something about the machine, not about the bot: it is written down, not judged.
+$is('it signs in', $until(fn () => ZrzurBot\Gateway::running() && ZrzurBot\Gateway::listening(), 90));
+$took = microtime(true) - $began;
+// Fields 14 and 15 of the process, in hundredths of a second: what the start really costs, however busy the machine is.
+$used = array_sum(array_slice(explode(' ', (string) preg_replace('/^.*\) /', '', (string) @file_get_contents('/proc/'.($listeners()[0] ?? 0).'/stat'))), 11, 2)) / 100;
+printf("  signed in %.1f s after the start, %.1f s of processor time (usual: 3)\n", $took, $used);
+$is('the start costs no more than three times the usual', $used > 0 && $used < 9, $used);
 $is('running, so none is started', ZrzurBot\Gateway::running() && ! ZrzurBot\Work::listen());
+$first = $listeners();
 $start();
-sleep(8);
-$is('never two', count($listeners()) === 1, $listeners());
-$id = '01ASK000000000000000000001';
+sleep(2);
+// The second one starts, finds the lock taken and goes. It never signs in, however long its start takes.
+$is('the second one goes', $until(fn () => $listeners() === $first, 90), [$first, $listeners()]);
+$is('never two signed in', $signed() === $before + 1, [$before, $signed()]);
+$id = $run.'000000000000000000001';
 file_put_contents("$dir/send-1", json_encode(['type' => 'InteractionCreate', 'interaction' => ['_id' => $id, 'type' => 'Command', 'application_id' => '01ZB0T000000000000000000AA', 'server_id' => '01SERVER0000000000000000AA',
     'channel_id' => '01R00M0000000000000000000A', 'user' => ['_id' => '01PERS0N0000000000000000FF', 'username' => 'someone'], 'command' => ['name' => 'servers'], 'token' => 'tok']]));
 $asked = microtime(true);
@@ -83,8 +98,10 @@ if (($argv[1] ?? '') === 'deaf') {
     $is('one that answers stays', ZrzurBot\Gateway::listening() && count($listeners()) === 1, $listeners());
     $old = $listeners()[0] ?? 0;
     touch("$dir/deaf");
-    $is('it is noticed', $until(fn () => ! in_array($old, $listeners(), true), 110), $listeners());
+    $is('it is noticed', $until(fn () => ! ZrzurBot\Gateway::listening(), 110), $listeners());
     unlink("$dir/deaf");
+    $is('and connected again', $until(fn () => ZrzurBot\Gateway::listening(), 60), $listeners());
+    $is('by the same process', $listeners() === [$old], [$old, $listeners()]);
     ZrzurBot\Bot::settings()->set('token', '');
     printf("%d fine, %d wrong.\n", $good, $bad);
     exit($bad ? 1 : 0);
@@ -100,7 +117,7 @@ $press = function (string $id) use ($dir): void {
     rename("$dir/$id.tmp", "$dir/send-$id");
 };
 file_put_contents("$dir/slow", '1');
-$ids = ['01ASK000000000000000000002', '01ASK000000000000000000003', '01ASK000000000000000000004'];
+$ids = [$run.'000000000000000000002', $run.'000000000000000000003', $run.'000000000000000000004'];
 $asked = microtime(true);
 foreach ($ids as $one) {
     $press($one);
@@ -108,12 +125,12 @@ foreach ($ids as $one) {
 $answered = fn (array $ids): int => count(array_intersect_key($zrzur('callbacks') ?? [], array_flip($ids)));
 $is('all three have their first answer before the first one is finished', $until(fn () => $answered($ids) === 3, 3), $zrzur('callbacks'));
 printf("  first answers after %d ms\n", (int) ((microtime(true) - $asked) * 1000));
-$finished = fn (): int => count(array_filter($zrzur('log') ?? [], fn (string $line): bool => str_starts_with($line, 'PATCH /interactions/') && str_ends_with($line, '/original')));
-$is('and all three are finished side by side', $until(fn () => $finished() >= 3, 12), $zrzur('log'));
+$finished = fn (): int => count(array_filter($ids, fn (string $one): bool => in_array("PATCH /interactions/$one/tok/original", $zrzur('log') ?? [], true)));
+$is('and all three are finished side by side', $until(fn () => $finished() === 3, 12), $zrzur('log'));
 printf("  all finished after %d ms\n", (int) ((microtime(true) - $asked) * 1000));
 unlink("$dir/slow");
-$press('01ASK000000000000000000005');
-$is('the listener still answers after that', $until(fn () => $answered(['01ASK000000000000000000005']) === 1, 8));
+$press($run.'000000000000000000005');
+$is('the listener still answers after that', $until(fn () => $answered([$run.'000000000000000000005']) === 1, 8));
 $is('one listener, no leftovers', $until(fn () => count($listeners()) === 1, 10), $listeners());
 
 $part('an update: the successor signs in before the old one ends');
@@ -123,7 +140,7 @@ touch('/app/extensions/zrzurbot/extension.json', time() + 7);
 $sent = [];
 $gone = 0;
 for ($i = 0; $i < 90 && $gone < 6; $i++) {
-    $sent[] = $id = sprintf('01ASK0000000000000000%05d', 100 + $i);
+    $sent[] = $id = $run.sprintf('0000000000000000%05d', 100 + $i);
     $press($id);
     usleep(1_200_000);
     $gone += ($listeners() !== [] && ! in_array($old, $listeners(), true)) ? 1 : 0;
@@ -133,8 +150,13 @@ for ($i = 0; $i < 90 && $gone < 6; $i++) {
 }
 $is('another process has taken over', $listeners() !== [] && ! in_array($old, $listeners(), true), [$old, $listeners()]);
 $is('every press during the change is answered', $until(fn () => $answered($sent) === count($sent), 10), [count($sent), $answered($sent)]);
-$twice = array_filter(array_count_values(array_slice($zrzur('log') ?? [], $before)), fn (int $n, string $line): bool => $n > 1 && str_ends_with($line, '/callback'), ARRAY_FILTER_USE_BOTH);
-$is('and none twice', $twice === [], $twice);
+// Both hear every press while they change over. Zrzur takes the first answer of one, and only that one goes on with the work.
+$is('Zrzur took one answer to each', max(array_map(count(...), array_intersect_key($zrzur('callbacks') ?? [], array_flip($sent)))) === 1);
+sleep(3);
+$lines = array_count_values(array_slice($zrzur('log') ?? [], $before));
+$done = array_intersect_key($lines, array_flip(array_map(fn (string $one): string => "PATCH /interactions/$one/tok/original", $sent)));
+$is('and the work was done once for each', count($done) === count($sent) && max($done) === 1, [count($sent), $done]);
+printf("  %d were offered a second answer\n", count(array_filter($lines, fn (int $n, string $line): bool => $n > 1 && str_ends_with($line, '/callback'), ARRAY_FILTER_USE_BOTH)));
 printf("  %d presses across the change, %d answered\n", count($sent), $answered($sent));
 $is('one again', $until(fn () => count($listeners()) === 1, 60), $listeners());
 
@@ -148,7 +170,7 @@ ZrzurBot\Prefs::query()->whereKey($friend->id)->delete();
 $times = [];
 for ($i = 0; $i < 10; $i++) {
     Illuminate\Support\Facades\RateLimiter::clear('zrzurbot:use:01PERS0N0000000000000000FF');
-    $id = sprintf('01ASK0000000000000000%05d', 300 + $i);
+    $id = $run.sprintf('0000000000000000%05d', 300 + $i);
     $asked = microtime(true);
     $press($id);
     $until(fn () => $answered([$id]) === 1, 10);

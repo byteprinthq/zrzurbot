@@ -15,4 +15,9 @@ return [
     'rules' => 'Règles de messages par serveur',
     'rules_help' => 'Nombre de règles permises au propriétaire. 0 : aucune.',
     'closing.stays' => 'Les règles restent enregistrées ; rien n’est envoyé tant que c’est fermé.',
+    'actions.moderate' => 'Expulser, bannir et autres actions',
+    'actions.restore' => 'Restaurer des sauvegardes',
+    'actions.alerts' => 'Activer alertes et automatisation',
+    'own_bot' => 'Bot propre à ce serveur',
+    'own_bot_help' => 'Si ce serveur peut avoir son propre bot.',
 ];

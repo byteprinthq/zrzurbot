@@ -18,15 +18,16 @@ final class OwnerRules
 
     public const int DEFAULT = 5;
 
-    public static function may(User $user, Server $server): bool
+    /** @param string $what messages, or bot for the server's own bot */
+    public static function may(User $user, Server $server, string $what = 'messages'): bool
     {
-        return $user->root_admin || $server->owner_id === $user->id || $user->can('ext.zrzurbot.messages', $server);
+        return $user->root_admin || $server->owner_id === $user->id || $user->can("ext.zrzurbot.$what", $server);
     }
 
-    /** How many rules this server may have; 0: none. */
-    public static function limit(Server $server): int
+    /** How many rules this server may have; 0: none. With a bot of its own it does not need the panel's. */
+    public static function limit(Server $server, ?Own $own = null): int
     {
-        return Bot::ownersMay() && Allowed::open($server) ? (int) Allowed::limit($server, 'rules', self::DEFAULT) : 0;
+        return ($own !== null || Bot::ownersMay()) && Allowed::open($server) ? (int) Allowed::limit($server, 'rules', self::DEFAULT) : 0;
     }
 
     /** Asked before every send: whoever lost the right, or a channel taken back, stops the messages. */
@@ -36,6 +37,9 @@ final class OwnerRules
             return true;
         }
         $user = User::query()->find($rule->user_id);
+        if ($rule->own_id !== null) {
+            return $user !== null && $rule->server !== null && self::may($user, $rule->server) && Own::writes($rule->server)?->id === $rule->own_id;
+        }
 
         return Bot::ownersMay() && $user !== null && $rule->server !== null && self::may($user, $rule->server) && Allowed::open($rule->server)
             && in_array($rule->channel_id, Bot::ownerChannels(), true) && in_array($rule->channel_id, array_column(self::writes($user) ?? [['id' => $rule->channel_id]], 'id'), true);
@@ -49,6 +53,18 @@ final class OwnerRules
     public static function channels(User $user): array
     {
         return self::writes($user) ?? [];
+    }
+
+    /** @return list<array{id: string, name: string}> the channels the server's own bot sees; none while Zrzur does not answer */
+    public static function ownChannels(Own $own): array
+    {
+        return Cache::remember("zrzurbot:own-channels:$own->id:$own->chat_id", 30, static function () use ($own): ?array {
+            try {
+                return Own::as($own, static fn (): array => AdminController::there()['channels']);
+            } catch (RuntimeException) {
+                return null;
+            }
+        }) ?? [];
     }
 
     /** @return list<array{id: string, name: string}>|null null when Zrzur cannot tell at the moment */

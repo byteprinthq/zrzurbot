@@ -1,6 +1,7 @@
 <?php
 
-// A pretended gateway of Zrzur for listen.php: php socket.php <port> <dir>. Sends each file <dir>/send-* to whoever is signed in, then removes it.
+// A pretended gateway of Zrzur for listen.php and many.php: php socket.php <port> <dir>. Sends each file <dir>/send-* to whoever is signed in, then removes it.
+// With <dir>/bots.json (token: chat server) only those tokens are let in, and send-<bot id>-* goes to that bot alone. <dir>/mute-<bot id>: it hears nothing back.
 
 [, $port, $dir] = $argv;
 $server = stream_socket_server("tcp://127.0.0.1:$port", $code, $why) ?: exit($why);
@@ -48,9 +49,24 @@ while (true) {
                 }
                 $text = substr($buffer, $at + 4, $length) ^ str_pad('', $length, substr($buffer, $at, 4));
                 $clients[$id]['buffer'] = substr($buffer, $at + 4 + $length);
-                $type = json_decode($text, true)['type'] ?? null;
+                $said = json_decode($text, true);
+                $type = $said['type'] ?? null;
                 if ($type === 'Authenticate') {
+                    $known = is_file("$dir/bots.json") ? json_decode(file_get_contents("$dir/bots.json"), true) : null;
+                    if ($known !== null) {
+                        $bot = $known[$said['token'] ?? ''] ?? null;
+                        if ($bot === null) {
+                            $frame($stream, '{"type":"Error","data":{"type":"InvalidSession"}}');
+
+                            continue;
+                        }
+                        $clients[$id]['bot'] = $bot['id'];
+                        if (is_file("$dir/mute-$bot[id]")) {
+                            continue;
+                        }
+                    }
                     $frame($stream, '{"type":"Authenticated"}');
+                    file_put_contents("$dir/signed", '.', FILE_APPEND);
                     $frame($stream, '{"type":"Ready","servers":[{"_id":"01SERVER0000000000000000AA","name":"Pretended"}]}');
                 } elseif ($type === 'Ping') {
                     file_put_contents("$dir/pings", '.', FILE_APPEND);
@@ -61,8 +77,9 @@ while (true) {
         }
     }
     foreach (glob("$dir/send-*") as $file) {
+        $only = preg_match('~/send-([0-9A-Z]{26})-~', $file, $found) === 1 ? $found[1] : null;
         foreach ($clients as $client) {
-            $frame($client['stream'], file_get_contents($file));
+            ($only === null || ($client['bot'] ?? null) === $only) && $frame($client['stream'], file_get_contents($file));
         }
         unlink($file);
     }

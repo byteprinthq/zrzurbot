@@ -22,6 +22,7 @@ export interface State {
     command_rules: Record<string, CommandRule>;
     look: { name: string; colour: string };
     owners: { on: boolean; channels: string[] };
+    own_bots: { on: boolean; most: number; count: number; limit: number };
 }
 
 export interface Limits {
@@ -91,11 +92,6 @@ export const getPlaces = () => data<Places>(http.get(`${admin}/places`));
 export const findServers = (q: string) => data<Named[]>(http.get(`${admin}/servers`, { params: { q } }));
 export const getLinks = (page: number) => data<{ pages: number; total: number; links: Person[] }>(http.get(`${admin}/links`, { params: { page } }));
 export const cutLink = (id: number) => http.delete(`${admin}/links/${id}`);
-export const getPosts = () => data<Post[]>(http.get(`${admin}/posts`));
-export const addPost = (server: string, channel: string, what: What) => data<Post[]>(http.post(`${admin}/posts`, { server, channel, ...what }));
-export const changePost = (id: number, what: What) => data<Post[]>(http.put(`${admin}/posts/${id}`, what));
-export const postAgain = (id: number) => data<Post[]>(http.post(`${admin}/posts/${id}/again`));
-export const removePost = (id: number) => http.delete(`${admin}/posts/${id}`);
 
 export const getMine = () => data<Mine>(http.get(`${own}/`));
 export const look = (code: string) => data<Named>(http.post(`${own}/look`, { code }));
@@ -178,12 +174,35 @@ export interface LogEntry {
     due: string | null;
 }
 export interface OwnerData {
+    /** Its own bot writes the messages. */
+    own: boolean;
+    panel_channels: Named[];
+    /** An administrator may switch the messages of the panel's bot on from here. */
+    switch: boolean;
+    channels_open: string[];
+    may_bot: boolean;
+    own_open: boolean;
     limit: number;
     ready: boolean;
     linked: boolean;
     channels: Named[];
     groups: Record<string, string[]>;
-    rules: MessageRule[];
+    rules: (MessageRule & { own: boolean })[];
+}
+/** The bot a server has of its own. Its token is never in here. */
+export interface OwnBot {
+    open: boolean;
+    full: boolean;
+    portal: string | null;
+    bot: { id: string; name: string; avatar: string | null } | null;
+    invite: string;
+    chat: Named | null;
+    listening: boolean;
+    state: 'fine' | 'token' | 'silent' | 'suspended' | 'closed' | 'other';
+    language: string;
+    channels: string[];
+    roles: string[];
+    rules: Record<string, CommandRule>;
 }
 export type RuleBody = Omit<MessageRule, 'id' | 'problem' | 'scope' | 'use_webhook'> & {
     use_webhook: boolean;
@@ -194,6 +213,30 @@ export interface Preview {
     content: string;
     name: string;
 }
+
+const ofServer = (server: string) => `/api/client/servers/${server}/extensions/zrzurbot`;
+export const getOwn = (server: string) => data<OwnBot>(http.get(`${ofServer(server)}/own`));
+export const saveOwnToken = (server: string, token: string) => data<OwnBot>(http.post(`${ofServer(server)}/own/token`, { token }));
+export const ownFound = (server: string) => data<Named[]>(http.get(`${ofServer(server)}/own/found`));
+export const saveOwnChat = (server: string, chat: string) => data<OwnBot>(http.post(`${ofServer(server)}/own/chat`, { server: chat }));
+export const saveOwnLimits = (server: string, now: Pick<OwnBot, 'channels' | 'roles' | 'language' | 'rules'>) => data<OwnBot>(http.put(`${ofServer(server)}/own/limits`, now));
+export const checkOwn = (server: string) => data<OwnBot>(http.post(`${ofServer(server)}/own/check`));
+export const removeOwn = (server: string) => http.delete(`${ofServer(server)}/own`);
+export const saveOwnBots = (on: boolean, most: number) => data<State>(http.put(`${admin}/own`, { on, most }));
+export const openOwners = (channels: string[]) => data<State>(http.put(`${admin}/owners`, { channels }));
+
+/** Cards in channels: of the panel's bot, or of the bot of one server. */
+export const postsApi = (server?: string) => {
+    const base = server ? `${ofServer(server)}/own` : admin;
+    return {
+        places: () => data<Places>(http.get(`${base}/places`)),
+        list: () => data<Post[]>(http.get(`${base}/posts`)),
+        add: (game: string, channel: string, what: What) => data<Post[]>(http.post(`${base}/posts`, { ...(server ? {} : { server: game }), channel, ...what })),
+        change: (id: number, what: What) => data<Post[]>(http.put(`${base}/posts/${id}`, what)),
+        again: (id: number) => data<Post[]>(http.post(`${base}/posts/${id}/again`)),
+        remove: (id: number) => http.delete(`${base}/posts/${id}`),
+    };
+};
 
 export const saveCommands = (rules: Record<string, CommandRule>) => data<State>(http.put(`${admin}/commandrules`, { rules }));
 export const saveLook = (look: LookData) => data<State>(http.put(`${admin}/look`, look));

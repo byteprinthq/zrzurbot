@@ -36,13 +36,13 @@ final class Watch extends Command
 
     public function handle(): int
     {
-        if (! Bot::ready()) {
+        if (! Bot::speaks()) {
             return self::SUCCESS;
         }
         $this->closed = [];
         $only = $this->argument('post');
         // After an update of the extension the commands may read differently.
-        if ($only === null && Bot::text('commands') !== Commands::mark() && Cache::add('zrzurbot:commands-try', true, 3600)) {
+        if ($only === null && Bot::ready() && Bot::text('commands') !== Commands::mark() && Cache::add('zrzurbot:commands-try', true, 3600)) {
             try {
                 Commands::register();
             } catch (ApiProblem) {
@@ -50,6 +50,19 @@ final class Watch extends Command
             }
         }
         $posts = Post::query()->with(['server.node', 'server.allocation', 'server.egg'])->when($only !== null, fn ($query) => $query->whereKey((int) $only))->orderBy('id')->get();
+        foreach ($posts->groupBy(static fn (Post $post): int => $post->own_id ?? 0) as $id => $mine) {
+            $own = $id === 0 ? null : Own::query()->with('server')->find($id);
+            if ($id === 0 ? Bot::ready() : $own?->chat_id !== null && $own->runs()) {
+                Own::as($own, fn () => $this->through($mine, $only !== null));
+            }
+        }
+
+        return self::SUCCESS;
+    }
+
+    /** @param \Illuminate\Support\Collection<int, Post> $posts everything one bot writes */
+    private function through(\Illuminate\Support\Collection $posts, bool $only): void
+    {
         $silent = [];
         $news = [];
         foreach ($posts->groupBy('server_id') as $group) {
@@ -60,14 +73,14 @@ final class Watch extends Command
             $now = Reading::of($server, true, $silent);
             foreach ($group as $post) {
                 try {
-                    if ($only === null && $post->problem !== null && $post->retry_at?->isFuture()) {
+                    if (! $only && $post->problem !== null && $post->retry_at?->isFuture()) {
                         continue;
                     }
                     foreach ($this->news($post, $server, $now) as $one) {
                         $news[$post->channel_id][] = ['post' => $post] + $one;
                     }
                     // A deleted card stays deleted until somebody asks for it. The messages go on.
-                    if ($post->card && ($only !== null || $post->problem !== 'gone')) {
+                    if ($post->card && ($only || $post->problem !== 'gone')) {
                         $this->card($post, $server, $now);
                     }
                 } catch (Throwable $problem) {
@@ -78,8 +91,6 @@ final class Watch extends Command
         foreach ($news as $channel => $lines) {
             $this->tell((string) $channel, $lines);
         }
-
-        return self::SUCCESS;
     }
 
     private function card(Post $post, Server $server, Reading $now): void

@@ -1,7 +1,7 @@
 # Zrzur Bot
 
 Look after your game servers from your [Zrzur](https://zrzur.com) chat server: commands, buttons, cards that keep themselves up to date, and a
-message when something goes wrong. No program runs anywhere: Zrzur asks your panel, and your panel answers.
+message when something goes wrong. You host no extra program: the panel itself keeps a connection to Zrzur, with one process that its scheduler starts.
 
 Made by [Zrzur](https://zrzur.com), part of [Byteprint](https://github.com/byteprinthq): extensions and a new look for Pterodactyl v2.
 
@@ -13,17 +13,22 @@ In the chat, for everybody who connected their panel account:
 
 | Command | What it does |
 |---|---|
+| `/help` | What this person may do here, and the next step for somebody who is not connected |
 | `/link`, `/unlink` | Connect the chat account with the panel account, or end that |
 | `/servers` | Your servers with their state |
-| `/server` | One server: state, processor, memory, disk, running since, address, and buttons to start, stop and restart it |
-| `/console` | The last lines of the console, or send a command |
-| `/players` | Who is playing (Minecraft Java servers) |
-| `/backup` | Make a backup now |
-| `/schedule` | Run one of the schedules now |
+| `/server` | One server: state, processor, memory, disk, running since, address, players. Buttons to start, restart and stop it, and a menu to console, players, backups, schedules and more, all in the same message |
+| `/console` | The last lines, more of them, or send a command |
+| `/players` | Who is playing (Minecraft Java servers). With the extension Players also kick, ban, whitelist and operator |
+| `/backup` | The backups: make one, or bring one back. With the extension Backups Plus also its backups |
+| `/schedule` | The schedules: run one, switch one on or off |
+| `/status` | For administrators: nodes, servers running, memory, and what is wrong now |
+| `/tickets` | With the extension Support: read a ticket and answer it |
+
+With the extensions Alerts and Automation the menu of a server also switches their rules on and off. With Switch Game it shows the games that are kept.
 
 - Answers are private: only the person who asked sees them. `/servers` and `/server` have the option `show` for everybody.
   Such an answer names the address of the server only if you switch that on under Limits; it is off at first.
-- Servers and schedules are suggested while you type. Buttons change the same message. Stop, restart, force stop and schedules ask first.
+- Servers and schedules are suggested while you type. Buttons change the same message. Stop, restart, force stop, schedules, bans and bringing a backup back ask first.
 - Everything speaks seven languages: English, Arabic, German, French, Spanish, Russian and Chinese, by the language of the person.
 
 By itself, by rules you make (Admin, Zrzur Bot, Messages):
@@ -40,6 +45,15 @@ By itself, by rules you make (Admin, Zrzur Bot, Messages):
 
 **Zrzur Bot or Alerts?** Zrzur Bot tells a Zrzur chat (by the bot or a Zrzur webhook) what happens on the whole panel; Alerts watches single servers for
 their people and also reaches email or any address of your own.
+
+And a bot of its own for every server, if you allow it (it is allowed at first):
+
+- The owner of a server pastes the token of their own bot on the page Zrzur Bot of that server and invites it to their own chat server.
+- That bot knows this one server only, so nobody has to name it: `/server`, `/console`, `/players`, `/backup`, `/schedule`. Its name and picture are
+  those from the developer portal.
+- The owner chooses which commands it has, for which roles and channels, and writes cards and messages of this server to channels of that chat server.
+- Everybody still acts with their own rights in the panel. One token works for one server only. "Remove bot" forgets the token.
+- You set how many such bots there may be: 50 at first, at most 200. One process carries them all.
 
 And for single servers in chosen channels:
 
@@ -116,15 +130,19 @@ Commands from the chat and messages, with the reason when one failed.
 
 ![The log with sent messages and one that failed](art/log.webp)
 
-### Set messages for your own server
+### Give one server its own bot
 
-Owners can do this when the administrator allows it.
+The page Zrzur Bot of a server says what it is for and starts with the token.
 
-![The page Messages in the chat of one server](art/server.webp)
+![The page of one server with the first step: make the bot](art/server.webp)
+
+Then the owner sees that it is online, who may use it, and what it tells by itself.
+
+![The page of one server with its own bot online](art/own.webp)
 
 ### In Arabic and on a phone
 
-<img src="art/arabic.webp" width="66%" alt="The page Zrzur Bot in Arabic, laid out right to left"> <img src="art/phone.webp" width="26%" alt="The page Zrzur of a person on a phone">
+<img src="art/arabic.webp" width="66%" alt="The page Zrzur Bot in Arabic, laid out right to left"> <img src="art/phone.webp" width="26%" alt="The own bot of a server on a phone">
 
 ## Install
 
@@ -143,10 +161,14 @@ Admin, Zrzur Bot. Two steps:
 2. **Add it to your chat server** with the button. The server appears on the page by itself.
 
 The bot then listens over its own connection to Zrzur: one long-running `php artisan zrzurbot:listen`, started by the panel's scheduler only when a token
-is set, and started again within a minute if it ends. "Send test message" shows that it works.
+is set, and started again within a minute if it ends. Zrzur waits three seconds for a first answer. This process gives it by itself, without asking
+the database, so a busy panel does not make it late. "Send test message" shows that it works.
 
 If you would rather have Zrzur send to your panel over https: under the menu of the page, make the signing secret in the portal (your bot, tab Bot,
-HTTP interactions), paste it, and give Zrzur the address shown. Zrzur asks for your password or second factor there, so only you can do that.
+HTTP interactions), paste it, and give Zrzur the address shown. Then the first answer depends on how busy the web server of your panel is; on a panel under load it can come too late. Zrzur asks for your password or second factor there, so only you can do that.
+
+Under Messages you decide whether servers may have a bot of their own, and how many. If you saved the allowed actions before version 1.2, the new ones
+(bring back, players, rules) stay off until you tick them.
 
 After that you can choose which actions, channels and roles are allowed, the language of the cards and messages, and what is written where.
 Force stop is off until you allow it.
@@ -183,7 +205,11 @@ network, allow it once on the machine of the panel. The switch is deliberately n
 | Read the console | `websocket.connect` |
 | Send commands | `control.console` |
 | Backup | `backup.create` |
-| Run a schedule | `schedule.update` |
+| Bring a backup back | `backup.restore` |
+| Run a schedule, switch it on or off | `schedule.update` |
+
+Kick, ban, whitelist and operator, the rules of Alerts and Automation, and tickets follow the rights of those extensions. Rights are checked when a button
+is shown and again when it is pressed.
 
 Keep in mind: whoever takes over somebody's chat account can do what that person may do through the bot. Limit actions, channels and roles to what
 you need. A card in a channel shows state, load and players to everybody who can read that channel, whatever their rights in the panel.
@@ -209,7 +235,12 @@ clouds keep their keys, are refused, and only the number and the names of player
 
 ## Limits
 
-- One bot and one chat server for each panel.
+- One bot of the panel with one chat server, and one bot with one chat server for each game server.
+- Whoever has the token of a server's own bot can write messages with buttons in its name. A press still does only what the person who presses may do, on
+  that one server. Give the right "Give this server a bot of its own" only to people you trust.
+- What Zrzur allows (27.0.2): 50 calls a second for each bot, 100 connections for each bot. After 10,000 refused calls from one address within ten minutes it
+  turns that address away for ten minutes. So a refused token is not tried again until there is another, and not more than ten connections are opened at once.
+- After "Bring back" with Backups Plus the message says that it has begun; the end stands in the panel.
 - `/players` works for Minecraft Java servers the panel can reach on their main address.
 - After start, stop or restart the message follows the server for about ten seconds. Slower servers: press Refresh.
 - Zrzur keeps a private message with buttons usable for 15 minutes. After that, use the command again.
@@ -234,7 +265,7 @@ Otherwise its tables (`zrzurbot_*`) stay in the database. They hold no token and
     byp dev
 
 `node scripts/words.mjs` checks the languages. `tests/run.sh <container>` runs the unit tests and then everything against a pretended Zrzur on a
-test panel. It starts and stops a server there, so never use it on a panel people need.
+test panel. `tests/socket.sh <container> listen.php` and `many.php 200` try the connection, alone and with 200 bots, and `load.php 20` a panel in trouble: long work, locked tables, every core busy. They start and stop a server there, so never use them on a panel people need.
 
 ## Made by Zrzur
 

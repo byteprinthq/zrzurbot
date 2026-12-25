@@ -15,4 +15,9 @@ return [
     'rules' => 'Reglas de mensajes por servidor',
     'rules_help' => 'Cuántas reglas puede tener el dueño. 0: ninguna.',
     'closing.stays' => 'Las reglas se conservan; no se envía nada mientras esté cerrado.',
+    'actions.moderate' => 'Expulsar, vetar y otras acciones',
+    'actions.restore' => 'Restaurar copias',
+    'actions.alerts' => 'Activar avisos y automatización',
+    'own_bot' => 'Bot propio para este servidor',
+    'own_bot_help' => 'Si este servidor puede tener su propio bot.',
 ];

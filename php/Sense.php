@@ -31,7 +31,7 @@ final class Sense extends Command
 
     public function handle(): int
     {
-        if (! Bot::ready()) {
+        if (! Bot::speaks()) {
             return self::SUCCESS;
         }
         $rules = Rule::query()->where('enabled', true)->get();
@@ -111,7 +111,7 @@ final class Sense extends Command
      */
     private function servers(array $rules): void
     {
-        $wanting = array_values(array_filter($rules, fn (Rule $rule): bool => array_intersect($rule->events, Events::WATCHED) !== [] && ($rule->server_id === null || Bot::ownersMay())));
+        $wanting = array_values(array_filter($rules, fn (Rule $rule): bool => array_intersect($rule->events, Events::WATCHED) !== [] && ($rule->server_id === null || $rule->own_id !== null || Bot::ownersMay())));
         // Also for people who asked for private messages about their servers.
         if ($wanting === [] && ! Prefs::query()->whereNotNull('chosen_at')->exists()) {
             return;

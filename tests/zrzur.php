@@ -25,6 +25,31 @@ function store(callable $change): mixed
     }
 }
 
+/** The listeners that run. What one starts beside itself for a moment carries its name too, and is none. @return list<int> */
+function listeners(): array
+{
+    $all = [];
+    foreach (explode("\n", (string) shell_exec("ps -o pid,ppid,args | grep 'artisan zrzurbot:listen' | grep -v -e grep -e ' sh -c'")) as $line) {
+        if (sscanf($line, '%d %d', $pid, $parent) === 2) {
+            $all[$pid] = $parent;
+        }
+    }
+
+    return array_keys(array_filter($all, static fn (int $parent): bool => ! isset($all[$parent])));
+}
+
+/** When the first answer to this one reached Zrzur, or null. */
+function answered_at(string $id): ?float
+{
+    foreach (@file(__DIR__.'/acks') ?: [] as $line) {
+        if (str_starts_with($line, "$id ")) {
+            return (float) explode(' ', $line)[1];
+        }
+    }
+
+    return null;
+}
+
 function ulid(): string
 {
     $letters = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -47,6 +72,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'PATCH' && str_ends_with($path, '/original') 
     sleep(4);
 }
 $body = json_decode((string) file_get_contents('php://input'), true) ?? [];
+// When each first answer arrived, noted before anything waits here: load.php reads it.
+if (preg_match('~^/interactions/(\w+)/[^/]+/callback$~', $path, $m)) {
+    file_put_contents(__DIR__.'/acks', $m[1].' '.$_SERVER['REQUEST_TIME_FLOAT'].' '.($body['type'] ?? '?')."\n", FILE_APPEND | LOCK_EX);
+}
 $token = $_SERVER['HTTP_X_BOT_TOKEN'] ?? '';
 header('Content-Type: application/json');
 
@@ -83,7 +112,13 @@ header('Content-Type: application/json');
     }
     // The key of an interaction is in its path; no token is needed there.
     if (preg_match('~^/interactions/(\w+)/(\w+)/callback$~', $path, $m) && $method === 'POST') {
+        // Zrzur takes one first answer and refuses every other one.
+        if (isset($all['callbacks'][$m[1]])) {
+            return $no(409, 'InteractionAlreadyAcknowledged');
+        }
         $all['callbacks'][$m[1]][] = $body;
+        // One the test did not announce exists from now on, as it does in the real one.
+        $all['interactions'][$m[1]] ??= ['token' => $m[2], 'status' => 'Deferred', 'updates' => ($body['type'] ?? '') === 'DeferredUpdate'];
 
         return [204, null];
     }
@@ -127,11 +162,16 @@ header('Content-Type: application/json');
 
         return [204, null];
     }
-    if ($token !== $all['token']) {
+    // More bots than one: each token has its own bot, chat server and commands.
+    if (isset($all['bots'][$token])) {
+        $here = &$all['bots'][$token];
+    } elseif ($token === $all['token']) {
+        $here = &$all;
+    } else {
         return $no(401, 'InvalidSession');
     }
     if ($path === '/users/@me') {
-        return [200, $all['me']];
+        return [200, $here['me']];
     }
     if (preg_match('~^/users/(\w+)/dm$~', $path, $m)) {
         return in_array($m[1], $all['nodm'] ?? [], true) ? [400, ['type' => 'DirectMessagesRestricted']] : [200, ['_id' => '01DM'.substr($m[1], 4)]];
@@ -143,10 +183,10 @@ header('Content-Type: application/json');
         return [200, ['_id' => ['server' => $m[1], 'user' => $m[2]], 'roles' => $all['member_roles'][$m[2]] ?? []]];
     }
     if (preg_match('~^/servers/(\w+)$~', $path, $m)) {
-        return $m[1] === $all['server']['_id'] && ! ($all['out'] ?? false) ? [200, $all['server']] : $no(404, 'NotFound');
+        return $m[1] === $here['server']['_id'] && ! ($here['out'] ?? false) ? [200, $here['server']] : $no(404, 'NotFound');
     }
     if (preg_match('~^/applications/(\w+)/servers/(\w+)/commands$~', $path, $m) && $method === 'PUT') {
-        if ($m[1] !== $all['me']['_id'] || $m[2] !== $all['server']['_id'] || ($all['out'] ?? false)) {
+        if ($m[1] !== $here['me']['_id'] || $m[2] !== $here['server']['_id'] || ($here['out'] ?? false)) {
             return $no(403, 'ApplicationNotInstalled');
         }
         try {
@@ -156,12 +196,12 @@ header('Content-Type: application/json');
 
             return $no(400, 'FailedValidation', $why->getMessage());
         }
-        $all['commands'] = $body;
+        $here['commands'] = $body;
 
         return [200, $body];
     }
     if (preg_match('~^/channels/(\w+)/messages(?:/(\w+))?$~', $path, $m)) {
-        $known = array_column($all['server']['channels'], null, '_id');
+        $known = array_column($here['server']['channels'], null, '_id');
         if (! isset($known[$m[1]]) && ! str_starts_with($m[1], '01DM')) {
             return $no(404, 'NotFound');
         }

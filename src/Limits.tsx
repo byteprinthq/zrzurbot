@@ -5,7 +5,7 @@ import { getPlaces, type Limits as Given, type Named, saveLimits, type State } f
 import { Field, Problem, useWork } from './parts';
 import { useWords } from './words';
 
-const actions = ['start', 'stop', 'restart', 'kill', 'console', 'command', 'players', 'backup', 'schedule'] as const;
+const actions = ['start', 'stop', 'restart', 'kill', 'console', 'command', 'players', 'moderate', 'backup', 'restore', 'schedule', 'alerts'] as const;
 export const languages = { en: 'English', ar: 'العربية', de: 'Deutsch', fr: 'Français', es: 'Español', ru: 'Русский', 'zh-Hans': '简体中文' };
 
 /** What was chosen stays in the list, even when the channel or role is gone by now. */
@@ -25,6 +25,7 @@ export default function Limits({ limits, onState }: { limits: Given; onState: (s
     const names: Record<(typeof actions)[number], string> = {
         start: t('action_start'), stop: t('action_stop'), restart: t('action_restart'), kill: t('action_kill'), console: t('action_console'),
         command: t('action_command'), players: t('action_players'), backup: t('action_backup'), schedule: t('action_schedule'),
+        moderate: t('action_moderate'), restore: t('action_restore'), alerts: t('action_alerts'),
     };
     const toggle = (action: string) => (on: boolean) => setNow({ ...now, actions: actions.filter((one) => (one === action ? on : now.actions.includes(one))) });
 

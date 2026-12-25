@@ -21,9 +21,24 @@ final class LinkController
 
         return new JsonResponse([
             'left' => Who::left($this->person($request)),
-            'bot' => Bot::ready() ? ['name' => Bot::text('bot_name'), 'server' => Bot::text('server_name')] : null,
+            'bot' => Bot::ready() ? ['name' => Bot::text('bot_name'), 'server' => Bot::text('server_name')] : self::others($this->person($request)),
             'link' => $link === null ? null : ['by' => $link->exists ? 'bot' : 'signin', 'name' => $link->name, 'id' => $link->zrzur_id, 'since' => $link->created_at?->toIso8601String(), 'used' => $link->used_at?->toIso8601String()],
         ]);
+    }
+
+    /**
+     * Without a bot of the panel somebody may still have one through a server of theirs. The first of those is named.
+     *
+     * @return array{name: string, server: string}|null
+     */
+    private static function others(User $user): ?array
+    {
+        if (! Own::any()) {
+            return null;
+        }
+        $own = Own::query()->whereNotNull('chat_id')->when(! $user->root_admin, static fn ($query) => $query->whereIn('server_id', $user->accessibleServers()->pluck('servers.id')))->orderBy('id')->first();
+
+        return $own === null ? null : ['name' => $own->name, 'server' => (string) $own->chat_name];
     }
 
     /** Whose link this is, before the person agrees. */
@@ -61,7 +76,7 @@ final class LinkController
         $language = Bot::language($user->language);
         app()->terminating(static function () use ($kept, $language, $user): void {
             try {
-                Bot::ready() && Api::bot()->finish($kept['interaction'], $kept['key'], Cards::message(Bot::say('linked', $language, ['name' => Text::name($user->username)])));
+                Bot::speaks() && Api::bot()->finish($kept['interaction'], $kept['key'], Cards::message(Bot::say('linked', $language, ['name' => Text::name($user->username)])));
             } catch (Throwable) {
                 // The message in the chat may be gone or too old. The link is there anyway.
             }

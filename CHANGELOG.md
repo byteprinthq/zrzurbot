@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.2.0
+
+- A bot of its own for every server: its owner pastes a token, invites the bot and chooses commands, roles, channels and messages. One process carries them
+  all, and one with trouble does not stop the others. Administrators switch this on or off and set the highest number.
+- The page of a server says what it is for. Administrators can allow messages of the panel's bot right there. It is not in the menu when there is nothing to do.
+- New right for helpers: give this server a bot of its own. New key for Plans: a bot of its own.
+- `/help` says what this person may do here, and the next step for somebody who is not connected.
+- `/server` leads to everything: console, players, backups, schedules, rules and game in the same message, with a way back everywhere.
+- `/players` with the extension Players: kick, ban (asks first), whitelist, operator.
+- `/backup` lists backups, makes one and brings one back after a question, also those of Backups Plus.
+- `/schedule` switches schedules on and off.
+- `/console` shows more lines on request, and commands are sent through a form.
+- `/status` for administrators: nodes, running servers, memory, what is wrong.
+- `/tickets` with the extension Support: read and answer.
+- Rules of Alerts and Automation can be switched on and off from the chat.
+- All cards share one look.
+- The same button pressed twice within four seconds counts once.
+- Where the allowed actions were saved before, the new ones (bring back, players, rules) are off until ticked.
+- A lost connection is opened again by the same process.
+- The first answer leaves within a fraction of a second, also when the panel is under load, its database does not answer, or other work takes long.
+
 ## 1.1.0
 
 - Message rules for events of the panel, with ready sets, preview, test, quiet hours, bundling, webhooks of your Zrzur and owners' own rules.

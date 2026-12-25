@@ -15,13 +15,16 @@ final class Bot
     public const string API = 'https://api.zrzur.com';
 
     /** What the owner of the panel can allow in the chat. Looking at a server is always possible. */
-    public const array ACTIONS = ['start', 'stop', 'restart', 'kill', 'console', 'command', 'players', 'backup', 'schedule'];
+    public const array ACTIONS = ['start', 'stop', 'restart', 'kill', 'console', 'command', 'players', 'moderate', 'backup', 'restore', 'schedule', 'alerts'];
 
     /** The seven languages, as they are called in resources/lang. */
     public const array LANGUAGES = ['en', 'ar', 'de', 'fr', 'es', 'ru', 'zh-Hans'];
 
     /** Set in the long-running listener: the panel keeps one copy of the settings per process, which would never change there. */
     public static bool $fresh = false;
+
+    /** The bot of one server while it is the one that speaks; null: the bot of the panel. See Own::as(). */
+    public static ?Own $own = null;
 
     public static function settings(): ExtensionSettings
     {
@@ -30,6 +33,25 @@ final class Bot
 
     public static function text(string $key): string
     {
+        if (self::$own !== null) {
+            $own = match ($key) {
+                'token' => self::$own->secret(),
+                'bot_id' => self::$own->bot_id,
+                'bot_name' => self::$own->name,
+                'avatar' => self::$own->avatar,
+                'app' => self::$own->app,
+                'server_id' => (string) self::$own->chat_id,
+                'server_name' => self::$own->chat_name,
+                'commands' => self::$own->mark,
+                'language' => self::$own->language,
+                // It speaks under the name it was given in the portal, and has no address for interactions.
+                'shown_name', 'secret', 'owner_id' => '',
+                default => null,
+            };
+            if ($own !== null) {
+                return $own;
+            }
+        }
         $value = self::settings()->get($key, '');
 
         return is_string($value) ? $value : '';
@@ -45,13 +67,13 @@ final class Bot
     /** @return list<string> */
     public static function many(string $key): array
     {
-        $value = self::settings()->get($key, []);
+        $value = self::$own !== null && in_array($key, ['channels', 'roles'], true) ? self::$own->{$key} : self::settings()->get($key, []);
 
         return is_array($value) ? array_values(array_filter($value, is_string(...))) : [];
     }
 
     /** The commands of the chat. Each can be switched off or narrowed; /unlink never is. */
-    public const array COMMANDS = ['link', 'servers', 'server', 'console', 'players', 'backup', 'schedule'];
+    public const array COMMANDS = ['help', 'link', 'servers', 'server', 'console', 'players', 'backup', 'schedule', 'status', 'tickets'];
 
     /** @return list<string> */
     public static function actions(): array
@@ -60,7 +82,7 @@ final class Bot
         // Kill can lose what the game has not saved yet, so the owner switches it on.
         $set = is_array($set) ? array_values(array_intersect(self::ACTIONS, $set)) : array_values(array_diff(self::ACTIONS, ['kill']));
         $off = [];
-        foreach (['console' => ['console', 'command'], 'players' => ['players'], 'backup' => ['backup'], 'schedule' => ['schedule']] as $command => $actions) {
+        foreach (['console' => ['console', 'command'], 'players' => ['players', 'moderate'], 'backup' => ['backup', 'restore'], 'schedule' => ['schedule']] as $command => $actions) {
             if (! self::commandRule($command)['on']) {
                 $off = [...$off, ...$actions];
             }
@@ -72,10 +94,13 @@ final class Bot
     /** @return array{on: bool, roles: list<string>, channels: list<string>} empty lists: the limits for all commands alone */
     public static function commandRule(string $command): array
     {
-        $all = self::settings()->get('command_rules');
+        $panel = self::settings()->get('command_rules');
+        $on = ! is_array($panel) || ($panel[$command]['on'] ?? true) !== false;
+        // What the administrator switched off stays off for the bots of the servers. Who may use it where is said by each bot itself.
+        $all = self::$own === null ? $panel : self::$own->commands;
         $one = is_array($all) && is_array($all[$command] ?? null) ? $all[$command] : [];
 
-        return ['on' => ($one['on'] ?? true) !== false, 'roles' => array_values(array_filter((array) ($one['roles'] ?? []), is_string(...))), 'channels' => array_values(array_filter((array) ($one['channels'] ?? []), is_string(...)))];
+        return ['on' => $on && ($one['on'] ?? true) !== false, 'roles' => array_values(array_filter((array) ($one['roles'] ?? []), is_string(...))), 'channels' => array_values(array_filter((array) ($one['channels'] ?? []), is_string(...)))];
     }
 
     /** Whether owners of servers may set messages for their own server. */
@@ -122,6 +147,12 @@ final class Bot
     public static function ready(): bool
     {
         return self::text('token') !== '' && self::text('bot_id') !== '' && self::text('server_id') !== '';
+    }
+
+    /** Somebody can write: the bot of the panel, or one of a server. */
+    public static function speaks(): bool
+    {
+        return self::ready() || Own::any();
     }
 
     public static function language(?string $wanted): string

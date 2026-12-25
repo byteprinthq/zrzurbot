@@ -16,7 +16,12 @@ final class People
     private const array RIGHTS = [
         'start' => 'control.start', 'stop' => 'control.stop', 'kill' => 'control.stop', 'restart' => 'control.restart',
         'console' => 'websocket.connect', 'command' => 'control.console', 'backup' => 'backup.create', 'schedule' => 'schedule.update', 'players' => null, 'view' => null,
+        // Seeing the backups goes with making or restoring them. What may be done to players, alerts and rules is asked of the extension it belongs to.
+        'backups' => 'backup.read', 'restore' => 'backup.restore', 'moderate' => null, 'alerts' => null,
     ];
+
+    /** Switched on together with something else. */
+    private const array ALONG = ['backups' => ['backup', 'restore']];
 
     public static function linked(string $zrzur): ?Link
     {
@@ -39,11 +44,12 @@ final class People
     /** Allowed by the owner of the panel for the chat, and by the panel for this person on this server. */
     public static function may(User $user, Server $server, string $action): bool
     {
-        if (! array_key_exists($action, self::RIGHTS) || ($action !== 'view' && ! in_array($action, Bot::actions(), true)) || ! self::reaches($user, $server)) {
+        $any = self::ALONG[$action] ?? [$action];
+        if (! array_key_exists($action, self::RIGHTS) || ($action !== 'view' && array_intersect($any, Bot::actions()) === []) || ! self::reaches($user, $server)) {
             return false;
         }
         // The extension Plans may close the bot, or some of its actions, for this server. It only ever takes away.
-        if ($action !== 'view' && (! Allowed::open($server) || ! in_array($action, (array) Allowed::limit($server, 'actions', Bot::ACTIONS), true))) {
+        if ($action !== 'view' && (! Allowed::open($server) || array_intersect($any, (array) Allowed::limit($server, 'actions', Bot::ACTIONS)) === [])) {
             return false;
         }
         $right = self::RIGHTS[$action];
@@ -58,6 +64,10 @@ final class People
         $query = Server::query()->with(['node', 'allocation', 'egg']);
         if (! $user->root_admin) {
             $query->whereIn('id', $mine);
+        }
+        // The bot of one server knows no other, whoever asks.
+        if (Bot::$own !== null) {
+            $query->whereKey(Bot::$own->server_id);
         }
         if ($search !== '') {
             $like = '%'.addcslashes($search, '%_\\').'%';

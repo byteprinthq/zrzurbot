@@ -11,9 +11,13 @@ use Throwable;
 /** The part of Zrzur's REST API the bot needs. */
 final class Api
 {
-    private const string PAUSE = 'zrzurbot:pause';
+    /** Zrzur counts each bot for itself, so a pause of one is none for the others. */
+    private readonly string $pause;
 
-    public function __construct(private readonly string $base, #[\SensitiveParameter] private readonly string $token, private readonly bool $private) {}
+    public function __construct(private readonly string $base, #[\SensitiveParameter] private readonly string $token, private readonly bool $private)
+    {
+        $this->pause = 'zrzurbot:pause'.(Bot::$own === null ? '' : ':'.Bot::$own->id);
+    }
 
     public static function bot(): self
     {
@@ -175,7 +179,7 @@ final class Api
      */
     private function call(string $method, string $path, ?array $body = null, array $headers = [], bool $token = true): array
     {
-        $pause = (int) Cache::get(self::PAUSE, 0) - (int) (microtime(true) * 1000);
+        $pause = (int) Cache::get($this->pause, 0) - (int) (microtime(true) * 1000);
         if ($pause > 2000) {
             throw new ApiProblem(429, 'RateLimited', $pause);
         }
@@ -203,7 +207,7 @@ final class Api
             // Without a type it is the limit of requests, with one it is a no.
             if ($answer->status() === 429 && $type === '') {
                 if (($data['global'] ?? false) === true) {
-                    Cache::put(self::PAUSE, (int) (microtime(true) * 1000) + $wait, max(1, intdiv($wait, 1000) + 1));
+                    Cache::put($this->pause, (int) (microtime(true) * 1000) + $wait, max(1, intdiv($wait, 1000) + 1));
                 }
                 if ($try < 3 && $wait <= 2000) {
                     usleep(max(50, $wait) * 1000);

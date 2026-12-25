@@ -15,4 +15,9 @@ return [
     'rules' => 'Nachrichtenregeln je Server',
     'rules_help' => 'Wie viele Nachrichtenregeln der Besitzer haben darf. 0: keine.',
     'closing.stays' => 'Eingerichtete Regeln bleiben gespeichert; solange gesperrt, wird nichts gesendet.',
+    'actions.moderate' => 'Spieler kicken, sperren und mehr',
+    'actions.restore' => 'Sicherungen zurückholen',
+    'actions.alerts' => 'Meldungen und Automatik schalten',
+    'own_bot' => 'Eigener Bot für diesen Server',
+    'own_bot_help' => 'Ob dieser Server einen eigenen Bot haben darf.',
 ];

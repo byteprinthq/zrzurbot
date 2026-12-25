@@ -26,6 +26,8 @@ Route::put('/posts/{post}', [AdminController::class, 'changePost'])->whereNumber
 Route::post('/posts/{post}/again', [AdminController::class, 'again'])->whereNumber('post');
 Route::delete('/posts/{post}', [AdminController::class, 'removePost'])->whereNumber('post');
 Route::put('/commandrules', [AdminController::class, 'commandRules']);
+Route::put('/own', [AdminController::class, 'own']);
+Route::put('/owners', [AdminController::class, 'owners']);
 Route::put('/look', [AdminController::class, 'look']);
 Route::get('/choices', [RuleController::class, 'choices']);
 Route::get('/rules', [RuleController::class, 'index']);

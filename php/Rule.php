@@ -15,6 +15,7 @@ use Throwable;
  * @property int $id
  * @property int|null $server_id
  * @property int|null $user_id
+ * @property int|null $own_id the server's own bot it goes through; null: the bot of the panel
  * @property string $name
  * @property bool $enabled
  * @property list<string> $events
@@ -45,7 +46,7 @@ final class Rule extends Model
         });
     }
 
-    protected $casts = ['server_id' => 'integer', 'user_id' => 'integer', 'enabled' => 'boolean', 'events' => 'array', 'scope' => 'array', 'bundle' => 'boolean'];
+    protected $casts = ['server_id' => 'integer', 'user_id' => 'integer', 'own_id' => 'integer', 'enabled' => 'boolean', 'events' => 'array', 'scope' => 'array', 'bundle' => 'boolean'];
 
     /** @return BelongsTo<Server, $this> */
     public function server(): BelongsTo

@@ -103,7 +103,15 @@ function check_answer(array $answer, string $kind): void
         text('modal title', $answer['modal']['title'], 1, 45);
         text('custom_id', $answer['modal']['custom_id'], 1, 100);
         foreach ($answer['modal']['components'] as $field) {
-            rule($field['type'] === 'Field' && $field['component']['type'] === 'TextInput', 'modal field');
+            rule($field['type'] === 'Field' && in_array($field['component']['type'], ['TextInput', 'RadioGroup'], true), 'modal field');
+            if ($field['component']['type'] === 'RadioGroup') {
+                only($field['component'], ['type', 'custom_id', 'options', 'required'], 'choice');
+                rule(count($field['component']['options']) >= 1 && count($field['component']['options']) <= 10, 'a choice needs 1-10 options');
+                foreach ($field['component']['options'] as $option) {
+                    text('choice label', $option['label'], 1, 100);
+                    text('choice value', $option['value'], 1, 100);
+                }
+            }
             text('field label', $field['label'], 1, 45);
             text('placeholder', $field['component']['placeholder'] ?? 'x', 1, 100);
         }

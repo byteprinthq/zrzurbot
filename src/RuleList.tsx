@@ -4,7 +4,7 @@ import { type MessageRule, type Named, rulesApi } from './api';
 import { Dot, Sure, useWork } from './parts';
 import { useWords } from './words';
 
-export default function RuleList({ rules, channels, server, onEdit, onChanged, names }: { names?: Record<string, string>; rules: MessageRule[]; channels: Named[]; server?: string; onEdit: (rule: MessageRule) => void; onChanged: () => void }) {
+export default function RuleList({ rules, channels, server, other, onEdit, onChanged, names }: { names?: Record<string, string>; /** Rules of another bot than the one that writes now. */ other?: (rule: MessageRule) => boolean; rules: MessageRule[]; channels: Named[]; server?: string; onEdit: (rule: MessageRule) => void; onChanged: () => void }) {
     const { t } = useWords();
     const { busy, work } = useWork();
     const [away, setAway] = useState<MessageRule | null>(null);
@@ -26,6 +26,7 @@ export default function RuleList({ rules, channels, server, onEdit, onChanged, n
                             {rule.events.slice(0, 4).map((one) => names?.[one] ?? t(`evn_${one}`)).join(document.documentElement.lang.startsWith('ar') ? '، ' : document.documentElement.lang.startsWith('zh') ? '、' : ', ')}
                             {rule.events.length > 4 && ` +${rule.events.length - 4}`}
                         </p>
+                        {other?.(rule) && <p className='zbot:mt-1 zbot:ps-4 zbot:text-xs zbot-quiet'>{t('rule_by_panel')}</p>}
                         {rule.problem && <p className='zbot:mt-1 zbot:ps-4 zbot:text-xs'>{t(`reason_${rule.problem}`)}</p>}
                     </div>
                     <div className='zbot:flex zbot:flex-wrap zbot:gap-2'>

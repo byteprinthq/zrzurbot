@@ -55,6 +55,35 @@ final class Text
         return trim(implode('', $kept)) === '' ? '' : "```\n".implode("\n", $kept)."\n```";
     }
 
+    /**
+     * Lines of a console in parts that fit into one message, the newest part first. Nothing is lost between two parts.
+     *
+     * @param  list<string>  $lines
+     * @return list<list<string>>
+     */
+    public static function parts(array $lines, int $each = 25, int $most = 3400): array
+    {
+        $parts = [];
+        $part = [];
+        $size = 0;
+        foreach (array_reverse($lines) as $line) {
+            // As block() counts them: cut to 300, and a mark after each quote.
+            $long = min(300, mb_strlen($line)) + mb_substr_count($line, '`') + 8;
+            if ($part !== [] && (count($part) === $each || $size + $long > $most)) {
+                $parts[] = array_reverse($part);
+                $part = [];
+                $size = 0;
+            }
+            $part[] = $line;
+            $size += $long;
+        }
+        if ($part !== []) {
+            $parts[] = array_reverse($part);
+        }
+
+        return $parts;
+    }
+
     /** Text somebody wrote for a message: it keeps its formatting, but mentions nobody. */
     public static function quiet(string $text): string
     {

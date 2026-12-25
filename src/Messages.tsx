@@ -2,7 +2,7 @@ import { Button, Card, Spinner } from '@pterodactyl/sdk';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { getChoices, getPlaces, getRules, type State } from './api';
-import { Owners } from './Look';
+import { Owners, OwnBots } from './Look';
 import { Problem } from './parts';
 import RuleEditor, { type Editing } from './RuleEditor';
 import RuleList from './RuleList';
@@ -43,6 +43,7 @@ export default function Messages({ state, onState }: { state: State; onState: (s
                 {open && choices.data && <RuleEditor {...open} groups={choices.data.groups} choices={choices.data} channels={places.data?.channels ?? []} roles={places.data?.roles ?? []} onSaved={changed} onClose={() => setOpen(null)} />}
             </Card>
             <Owners state={state} onState={onState} />
+            <OwnBots state={state} onState={onState} />
         </>
     );
 }

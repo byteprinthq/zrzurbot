@@ -2,5 +2,6 @@
   "games": "all",
   "closing": "stays",
   "limits": {
-    "actions": { "type": "choices", "of": ["start", "stop", "restart", "kill", "console", "command", "players", "backup", "schedule"], "default": ["start", "stop", "restart", "kill", "console", "command", "players", "backup", "schedule"] },
-    "rules": { "type": "number", "min": 0, "max": 20, "default": 5, "unit": "" } } }
+    "actions": { "type": "choices", "of": ["start", "stop", "restart", "kill", "console", "command", "players", "moderate", "backup", "restore", "schedule", "alerts"], "default": ["start", "stop", "restart", "kill", "console", "command", "players", "moderate", "backup", "restore", "schedule", "alerts"] },
+    "rules": { "type": "number", "min": 0, "max": 20, "default": 5, "unit": "" },
+    "own_bot": { "type": "switch", "default": true } } }

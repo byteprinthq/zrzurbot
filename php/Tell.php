@@ -18,7 +18,7 @@ final class Tell
     /** @param array{node?: ?string, node_id?: ?int, user?: ?string, detail?: ?string, words?: array<string, string>, url?: ?string} $with */
     public static function that(string $event, ?Server $server = null, array $with = []): int
     {
-        if (! Bot::ready()) {
+        if (! Bot::speaks()) {
             return 0;
         }
         if ($server !== null) {
@@ -26,7 +26,7 @@ final class Tell
         }
         $node = $server?->node_id ?? ($with['node_id'] ?? null);
         $rules = Rule::query()->where('enabled', true)->get()->filter(fn (Rule $rule): bool => in_array($event, $rule->events, true)
-            && ($rule->server_id === null || (in_array($event, Events::OWNER, true) && Bot::ownersMay()))
+            && self::may($rule, $event)
             && $rule->covers($server?->id, $server?->egg_id, $node));
         if ($rules->isEmpty()) {
             return 0;
@@ -45,6 +45,15 @@ final class Tell
         rescue(static fn () => Deliver::dispatch()->delay($soonest));
 
         return $rules->count();
+    }
+
+    private static function may(Rule $rule, string $event): bool
+    {
+        if ($rule->server_id === null) {
+            return Bot::ready();
+        }
+
+        return in_array($event, Events::OWNER, true) && ($rule->own_id === null ? Bot::ready() && Bot::ownersMay() : Own::allowed());
     }
 
     /** The panel's own events that the owner of a server may get privately (zrzur.json). */

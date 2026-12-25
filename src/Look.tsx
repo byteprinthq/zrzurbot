@@ -1,7 +1,7 @@
 import { Button, Card, Input, Select, Spinner, Switch } from '@pterodactyl/sdk';
 import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
-import { getPlaces, type LookData, saveLook, type State } from './api';
+import { getPlaces, type LookData, saveLook, saveOwnBots, type State } from './api';
 import { languages, options, same } from './Limits';
 import { Field, useWork } from './parts';
 import { useWords } from './words';
@@ -69,6 +69,37 @@ export function Owners({ state, onState }: { state: State; onState: (state: Stat
                     </Field>
                 ))}
                 <div><Button type='submit' isLoading={busy} disabled={same(now, lookOf(state))}>{t('save')}</Button></div>
+            </form>
+        </Card>
+    );
+}
+
+/** Whether servers may have a bot of their own, and how many of them the panel carries. */
+export function OwnBots({ state, onState }: { state: State; onState: (state: State) => void }) {
+    const { t } = useWords();
+    const id = useId();
+    const { busy, work } = useWork();
+    const [on, setOn] = useState(state.own_bots.on);
+    const [most, setMost] = useState(String(state.own_bots.most));
+    const number = Number(most);
+    const fine = Number.isInteger(number) && number >= 1 && number <= state.own_bots.limit;
+
+    return (
+        <Card title={t('own_bots_title')} className='zbot-ownbots'>
+            <form
+                className='zbot:grid zbot:max-w-xl zbot:gap-4'
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    void work(async () => onState(await saveOwnBots(on, number)), t('saved'));
+                }}
+            >
+                <Switch controlPosition='end' label={t('own_bots_on')} description={t('own_bots_about')} checked={on} onChange={setOn} />
+                {on && (
+                    <Field label={t('own_bots_most')} htmlFor={id} hint={t('own_bots_count', { count: state.own_bots.count, limit: state.own_bots.limit })}>
+                        <Input id={id} type='number' min={1} max={state.own_bots.limit} value={most} onChange={(event) => setMost(event.target.value)} />
+                    </Field>
+                )}
+                <div><Button type='submit' isLoading={busy} disabled={!fine || (on === state.own_bots.on && number === state.own_bots.most)}>{t('save')}</Button></div>
             </form>
         </Card>
     );

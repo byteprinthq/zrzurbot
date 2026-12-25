@@ -1,7 +1,7 @@
 {
   "id": "zrzurbot",
   "name": "Zrzur Bot",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Zrzur",
   "license": "PolyForm-Perimeter-1.0.0",
   "icon": "art/icon.png",
@@ -16,7 +16,7 @@
     "screens": [
       { "id": "bot", "area": "admin", "path": "zrzurbot", "nav": { "label": "Zrzur Bot", "icon": "bot", "order": 60 } },
       { "id": "link", "area": "account", "path": "zrzur", "nav": { "label": "Notifications", "icon": "bot", "order": 60 } },
-      { "id": "messages", "area": "server", "path": "zrzurbot", "when": { "runtime": true }, "permission": ["ext.zrzurbot.messages"], "nav": { "label": "Zrzur Bot", "icon": "bot", "order": 61 } }
+      { "id": "messages", "area": "server", "path": "zrzurbot", "when": { "runtime": true }, "permission": ["ext.zrzurbot.messages", "ext.zrzurbot.bot"], "nav": { "label": "Zrzur Bot", "icon": "bot", "order": 61 } }
     ]
   }
 }

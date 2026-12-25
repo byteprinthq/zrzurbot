@@ -21,18 +21,18 @@ final class Work
     /** Cards to bring up to date, or commands that read differently since an update. */
     public static function watch(): bool
     {
-        return self::ask(static fn (): bool => Post::query()->exists() || Bot::text('commands') !== Commands::mark());
+        return self::ask(static fn (): bool => Post::query()->exists() || (Bot::ready() && Bot::text('commands') !== Commands::mark()));
     }
 
     public static function listen(): bool
     {
-        return self::ask(static fn (): bool => ! Gateway::waiting() && ! Gateway::running());
+        return self::ask(static fn (): bool => ! Gateway::running() && Gateway::wanted());
     }
 
     private static function ask(callable $question): bool
     {
         try {
-            return Bot::ready() && $question();
+            return Bot::speaks() && $question();
         } catch (Throwable) {
             return false;
         }

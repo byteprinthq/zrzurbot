@@ -11,6 +11,7 @@ use Pterodactyl\Models\Server;
 /**
  * @property int $id
  * @property int $server_id
+ * @property int|null $own_id the server's own bot it goes through; null: the bot of the panel
  * @property string $channel_id
  * @property bool $card
  * @property bool $address
@@ -38,7 +39,7 @@ final class Post extends Model
     protected $guarded = [];
 
     protected $casts = [
-        'server_id' => 'integer', 'card' => 'boolean', 'address' => 'boolean', 'every' => 'integer', 'alerts' => 'array', 'shown_at' => 'datetime', 'off_count' => 'integer',
+        'server_id' => 'integer', 'own_id' => 'integer', 'card' => 'boolean', 'address' => 'boolean', 'every' => 'integer', 'alerts' => 'array', 'shown_at' => 'datetime', 'off_count' => 'integer',
         'off_since' => 'datetime', 'told_down' => 'boolean', 'told_disk' => 'boolean', 'backups_after' => 'datetime', 'retry_at' => 'datetime',
     ];
 

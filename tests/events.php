@@ -5,6 +5,7 @@
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Pterodactyl\Events\Server\OperationCompleted;
@@ -81,7 +82,7 @@ $stranger = $person('zbotstranger');
 $sub = $lobby->subusers()->create(['user_id' => $helper->id, 'permissions' => ['websocket.connect']]);
 $private = Bot::privateNetwork();
 
-$ask = function (?User $user, string $method, string $path, array $body = []) use ($app, $kernel): array {
+$straight = function (?User $user, string $method, string $path, array $body = []) use ($app, $kernel): array {
     $request = Request::create($path, $method, $method === 'GET' ? $body : [], server: ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json'], content: $method === 'GET' ? null : json_encode($body));
     Bot::settings()->all();
     $app->instance('request', $request);
@@ -93,6 +94,17 @@ $ask = function (?User $user, string $method, string $path, array $body = []) us
     config(['queue.default' => 'null']);
 
     return [$answer->getStatusCode(), json_decode((string) $answer->getContent(), true), (string) $answer->getContent()];
+};
+$ask = function (?User $user, string $method, string $path, array $body = []) use ($straight): array {
+    $got = $straight($user, $method, $path, $body);
+    // Another test on the same panel may hold every new account back for a moment (Pages, until a page is agreed to). That no is not from this extension.
+    for ($i = 0; $i < 150 && $user !== null && $got[0] === 403 && $straight($user, 'GET', '/api/client')[0] === 403; $i++) {
+        $i === 0 && print "  waiting: the panel holds all new accounts back\n";
+        sleep(2);
+        $got = $straight($user, $method, $path, $body);
+    }
+
+    return $got;
 };
 register_shutdown_function(function () use ($helper, $stranger, $sub, $private): void {
     AdminController::clear();
@@ -157,6 +169,13 @@ $arrived = [];
 foreach (Events::all() as $event) {
     $empty();
     Tell::that($event, str_starts_with($event, 'node_') || str_starts_with($event, 'user_') ? null : $survival, ['user' => 'alex', 'node' => 'N1', 'detail' => 'D']);
+    // The panel's own schedule sends too, and only one may at a time.
+    $turn = Cache::lock('zrzurbot:send', 5);
+    if (! $turn->get()) {
+        echo "  the panel itself was sending: waited for it\n";
+        $turn->block(90);
+    }
+    $turn->release();
     Send::run();
     $is("arrives: $event", count($texts()) === 1 && Entry::query()->where('state', 'sent')->count() === 1, [$texts(), Entry::query()->get()->toArray()]);
 }
