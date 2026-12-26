@@ -15,6 +15,9 @@ final class Mouth
     /** Later than this after the press there is no use in another try. */
     private const float LAST = 2.3;
 
+    /** The number of the one try made after LAST, when no word came back at all. */
+    private const int ASKED_AGAIN = 5;
+
     private readonly \CurlMultiHandle $all;
 
     /** @var array<int, array{line: \CurlHandle, id: string, key: string, answer: array<string, mixed>, done: Closure, born: float, try: int, said: string}> */
@@ -115,8 +118,16 @@ final class Mouth
             if ($status === 429) {
                 $wait = max(0.05, (float) (json_decode($one['said'], true)['retry_after'] ?? 100) / 1000);
             }
-            if (($status === 0 || $status === 429 || $status >= 500) && $one['try'] < 4 && microtime(true) + $wait < $one['born'] + self::LAST) {
+            $late = microtime(true) + $wait >= $one['born'] + self::LAST;
+            if (($status === 0 || $status === 429 || $status >= 500) && $one['try'] < 4 && ! $late) {
                 $this->again[] = [microtime(true) + $wait, $one['id'], $one['key'], $one['answer'], $one['done'], $one['born'], $one['try'] + 1];
+
+                continue;
+            }
+            // No word at all, and it may have arrived: then the person sees "working on it" and waits. Said once more, Zrzur
+            // answers 409 to what it already has, and the work is done. What did not arrive is too late for Zrzur and stays undone.
+            if ($status === 0 && $late && $one['try'] < self::ASKED_AGAIN) {
+                $this->again[] = [microtime(true) + $wait, $one['id'], $one['key'], $one['answer'], $one['done'], $one['born'], self::ASKED_AGAIN];
 
                 continue;
             }

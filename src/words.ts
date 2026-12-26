@@ -53,3 +53,9 @@ export function ago(date: string, locale: string): string {
     const [unit, size] = steps.find(([, size]) => -seconds >= size) ?? ['second', 1];
     return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(Math.round(seconds / size), unit);
 }
+
+/** "5 minutes" in the language of the reader. */
+export function span(seconds: number, locale: string): string {
+    const [value, unit] = seconds % 3600 === 0 ? [seconds / 3600, 'hour'] : seconds % 60 === 0 ? [seconds / 60, 'minute'] : [seconds, 'second'];
+    return new Intl.NumberFormat(locale, { style: 'unit', unit: unit as string, unitDisplay: 'long' }).format(value as number);
+}

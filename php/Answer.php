@@ -23,7 +23,7 @@ final class Answer
     {
         $type = $asked['type'] ?? null;
         $pressed = (string) ($asked['component']['custom_id'] ?? '');
-        $form = str_starts_with($pressed, 'm:') || str_starts_with($pressed, 'wm:') || (str_starts_with($pressed, 'h:') && str_ends_with($pressed, ':t'));
+        $form = str_starts_with($pressed, 'm:') || str_starts_with($pressed, 'wm:') || (str_starts_with($pressed, 'h:') && str_ends_with($pressed, ':t')) || Shopping::form($pressed);
         $shown = in_array(['name' => 'show', 'value' => true], array_map(static fn (mixed $one): array => ['name' => $one['name'] ?? null, 'value' => $one['value'] ?? null], (array) ($asked['command']['options'] ?? [])), true);
         if (! in_array($type, ['Command', 'Component', 'ModalSubmit', 'Start'], true) || $form || $shown) {
             return null;
@@ -95,7 +95,18 @@ final class Answer
         try {
             // Looking up who pressed took the answer itself. A "no" about a message of their own comes beside it, so that its buttons stay;
             // everything else takes the place of "working on it", or of that message.
-            if ($first['type'] === 'DeferredUpdate' && ($answer['type'] ?? null) === 'Message') {
+            if ($first['type'] === 'DeferredMessage' && ($first['data']['ephemeral'] ?? false) && ($answer['type'] ?? null) === 'Message' && ($message['ephemeral'] ?? false) === false) {
+                // For everybody, while "working on it" was only for who asked: it comes as a message of its own.
+                try {
+                    Api::bot()->followup($id, $key, ['ephemeral' => false] + $message);
+                } catch (ApiProblem $problem) {
+                    $problem->status >= 400 && $problem->status < 500 && $problem->status !== 429 || throw $problem;
+                    Api::bot()->finish($id, $key, (new Conversation($asked))->sorry('not_shown'));
+
+                    return;
+                }
+                Api::bot()->drop($id, $key);
+            } elseif ($first['type'] === 'DeferredUpdate' && ($answer['type'] ?? null) === 'Message') {
                 Api::bot()->followup($id, $key, $message);
             } else {
                 Api::bot()->finish($id, $key, array_diff_key($message, ['ephemeral' => 0]));

@@ -26,6 +26,23 @@ final class Gateway
 
     private const int PING = 20;
 
+    /** It looks around when something was written (Mark), and by itself only this often. */
+    private const int LOOK = 600;
+
+    /** How often what is due is done: cards, messages, what servers do. */
+    private const int ROUND = 60;
+
+    /** Where the web cannot see the listener's lock, the listener is there while what it says about itself is this fresh. */
+    private const int APART = 300;
+
+    /** Where the listener cannot write the file that says something changed, it looks around this often instead. */
+    private const int BLIND = 20;
+
+    /** The word in the lock file, also kept in the cache: who reads both and finds the same shares the listener's storage. */
+    private const string FILE = 'zrzurbot:listen-file';
+
+    private static string $word = '';
+
     /** Zrzur answers every ping. After so many seconds without a word the connection is dead, whatever the network says. */
     private const int DEAD = 70;
 
@@ -74,7 +91,7 @@ final class Gateway
     /** @var array<int, array{line: string, urgent: bool, ask: string}> process beside the listener, and for which line */
     private static array $working = [];
 
-    /** @var list<array{line: string, own: int|null, work: Closure, born: float, urgent: bool, ask: string}> work that waits for a free place beside the listener */
+    /** @var list<array{line: string, own: int|null, small: bool, work: Closure, born: float, urgent: bool, ask: string}> work that waits for a free place beside the listener */
     private static array $waiting = [];
 
     /** @var array<string, array{at: float, key: string, answer: array<string, mixed>}> presses whose real answer is still being made */
@@ -109,6 +126,12 @@ final class Gateway
 
     private static float $pause = 0;
 
+    /** The process that does what is due, or did last. */
+    private static int $round = 0;
+
+    /** @var list<int> the short processes that only said the listener is there */
+    private static array $brief = [];
+
     /** @var resource|null */
     private static $held = null;
 
@@ -125,6 +148,12 @@ final class Gateway
         return false;
     }
 
+    /** A listener runs and does what is due every minute itself; the scheduler then has nothing to start. */
+    public static function rounds(): bool
+    {
+        return self::forks() && self::running();
+    }
+
     /** After a refused token, not every minute again. */
     public static function waiting(): bool
     {
@@ -135,7 +164,7 @@ final class Gateway
     private static function lock()
     {
         // A command once run as another user owns the file: it can still be locked when only read.
-        $path = storage_path('framework/zrzurbot-listen.lock');
+        $path = self::path();
         $file = @fopen($path, 'c') ?: @fopen($path, 'r');
         if ($file === false) {
             return null;
@@ -152,7 +181,37 @@ final class Gateway
     /** The panel's bot is signed in to Zrzur now, or the bot of this server. */
     public static function listening(?Own $own = null): bool
     {
-        return (int) Cache::get($own === null ? self::ALIVE : self::ALIVE.":$own->id", 0) > time() - 60;
+        // Written when it looks around, so it may be that old; one that died without a word holds no lock any more.
+        $seen = (int) Cache::get($own === null ? self::ALIVE : self::ALIVE.":$own->id", 0);
+        $word = Cache::get(self::FILE);
+        if (is_string($word) && $word !== '' && @file_get_contents(self::path()) === $word) {
+            return $seen > time() - self::LOOK - 300 && self::running();
+        }
+
+        // This is not the listener's storage, or nothing can be written there: only what it says itself counts.
+        return $seen > time() - self::APART;
+    }
+
+    /** The lock of the one listener, in the panel's storage; where nothing can be made there, in the temporary folder. */
+    private static function path(): string
+    {
+        $path = storage_path('framework/zrzurbot-listen.lock');
+
+        return is_file($path) || is_writable(dirname($path)) ? $path : sys_get_temp_dir().'/zrzurbot-'.substr(md5(base_path()), 0, 12).'.lock';
+    }
+
+    /** What the listener says about itself once a minute, and what it picks up from the cache that its storage did not bring. */
+    private static function beat(): void
+    {
+        rescue(static function (): void {
+            Mark::fetch();
+            foreach (self::$lines as $line) {
+                if ($line->state === 'open') {
+                    Cache::put($line->own === null ? self::ALIVE : self::ALIVE.":$line->own", time(), self::LOOK + 300);
+                }
+            }
+            Cache::put(self::FILE, self::$word, self::LOOK + 300);
+        });
     }
 
     /** Whether there is a bot that is not connected because nobody listens. */
@@ -164,7 +223,7 @@ final class Gateway
     /** @return list<array{id: string, name: string}> the servers the bot has been added to */
     public static function servers(): array
     {
-        $socket = Socket::open(self::place(Bot::$own === null ? self::PANEL : self::OWN), Bot::privateNetwork());
+        $socket = Socket::open(self::place(Bot::single() ? self::OWN : self::PANEL), Bot::privateNetwork());
         try {
             $socket->send(self::hello(Bot::text('token')));
             $until = microtime(true) + 10;
@@ -199,11 +258,21 @@ final class Gateway
             return;
         }
         self::$mouth = new Mouth;
+        // Nothing is written where the file could only be opened for reading.
+        self::$word = bin2hex(random_bytes(8));
+        rescue(static function (): void {
+            ftruncate(self::$held, 0);
+            fwrite(self::$held, self::$word);
+            fflush(self::$held);
+        }, report: false);
         self::$me = getmypid();
         $begun = microtime(true);
         $next = 0.0;
+        $looked = 0.0;
         $successor = null;
         $known = false;
+        $mark = Mark::read();
+        $round = microtime(true) + 5;
         try {
             // Extensions installed, updated or removed since this process started are unknown to it: their buttons, their kinds, its own new code.
             $code = self::code();
@@ -228,9 +297,24 @@ final class Gateway
                     self::$hurry = false;
                     $next = min($next, $now + 0.5);
                 }
+                if (($changed = Mark::read()) !== $mark) {
+                    $mark = $changed;
+                    // A moment later: what is being written may not be there for others yet.
+                    $next = min($next, $now + 1);
+                }
+                if (! Mark::usable()) {
+                    $next = min($next, $looked + self::BLIND);
+                }
+                if ($successor === null && $now >= $round) {
+                    // Just after the full minute, as the scheduler would.
+                    $round = (floor(time() / self::ROUND) + 1) * self::ROUND + 2;
+                    // Without processes of its own the scheduler does what is due, and the listener only says that it is there.
+                    self::forks() ? self::round() : self::beat();
+                }
                 if ($now >= $next && self::$looking === null) {
                     // At the end it only waits for the one after it to be signed in.
-                    $next = $now + ($successor === null ? self::PING : 2);
+                    $looked = $now;
+                    $next = $now + ($successor === null ? self::LOOK : 2);
                     self::look($known && $successor === null);
                 }
                 self::reap();
@@ -279,11 +363,22 @@ final class Gateway
      * Everything the listener has to know, and everything it wants written down. This is the part that asks the database, the cache and
      * Zrzur, so it runs in a process of its own (look) and not in the one that answers.
      *
-     * @return array{on: bool, code: string, last: int, lines: list<array{key: string, own: int|null, bot: string, token: string, chat: string, hash: string}>, base: string, private: bool, api: array<string, mixed>|null, ws: string|null, at: array<string, array<string, mixed>>}
+     * @return array{on: bool, code: string, last: int, lines: list<array{key: string, own: int|null, bot: string, token: string, chat: string, hash: string, small: bool}>, base: string, private: bool, api: array<string, mixed>|null, ws: string|null, at: array<string, array<string, mixed>>}
      */
     private static function survey(bool $known, bool $address): array
     {
         app()->forgetScopedInstances();
+
+        return Bot::together(static fn (): array => self::surveyed($known, $address));
+    }
+
+    /** @return array{on: bool, code: string, last: int, lines: list<array{key: string, own: int|null, bot: string, token: string, chat: string, hash: string, small: bool}>, base: string, private: bool, api: array<string, mixed>|null, ws: string|null, at: array<string, array<string, mixed>>} */
+    private static function surveyed(bool $known, bool $address): array
+    {
+        // Removed or switched off: its tables may be gone, so nothing else is asked. This answer ends the listener.
+        if (! app()->build(ExtensionRepository::class)->enabled()->has(Bot::ID)) {
+            return ['on' => false, 'code' => '', 'last' => 0, 'lines' => [], 'base' => '', 'private' => false, 'api' => null, 'ws' => null, 'at' => []];
+        }
         foreach (self::$notes['gone'] as $key) {
             Cache::forget($key);
         }
@@ -299,21 +394,22 @@ final class Gateway
         }
         foreach (self::$lines as $line) {
             if ($line->state === 'open') {
-                Cache::put($line->own === null ? self::ALIVE : self::ALIVE.":$line->own", time(), 90);
+                Cache::put($line->own === null ? self::ALIVE : self::ALIVE.":$line->own", time(), self::LOOK + 300);
             }
         }
         if ($known) {
-            Cache::put(self::WHO, self::$me, 90);
+            Cache::put(self::WHO, self::$me, self::LOOK + 300);
         }
-        $said = ['on' => app()->build(ExtensionRepository::class)->enabled()->has(Bot::ID), 'code' => self::code(), 'last' => (int) Cache::get(self::WHO, 0),
+        $said = ['on' => true, 'code' => self::code(), 'last' => (int) Cache::get(self::WHO, 0),
             'lines' => [], 'base' => Bot::api(), 'private' => Bot::privateNetwork(), 'api' => null, 'ws' => null, 'at' => []];
         if (Bot::ready() && ! self::waiting()) {
-            $said['lines'][] = ['key' => 'panel', 'own' => null, 'bot' => Bot::text('bot_id'), 'token' => Bot::text('token'), 'chat' => Bot::text('server_id'), 'hash' => ''];
+            $said['lines'][] = ['key' => 'panel', 'own' => null, 'bot' => Bot::text('bot_id'), 'token' => Bot::text('token'), 'chat' => Bot::text('server_id'), 'hash' => '', 'small' => false];
         }
         foreach (Own::running() as $own) {
             $token = $own->secret();
             if ($token !== '') {
-                $said['lines'][] = ['key' => "own$own->id", 'own' => $own->id, 'bot' => $own->bot_id, 'token' => $token, 'chat' => (string) $own->chat_id, 'hash' => $own->token_hash];
+                $said['lines'][] = ['key' => "own$own->id", 'own' => $own->id, 'bot' => $own->bot_id, 'token' => $token, 'chat' => (string) $own->chat_id, 'hash' => $own->token_hash, 'small' => $own->server_id !== null,
+                    'says' => $own->server_id === null ? '' : Own::as($own, static fn (): string => Bot::fixed() ? Bot::ownLanguage() : '')];
             }
         }
         try {
@@ -356,6 +452,7 @@ final class Gateway
         }
         try {
             self::child();
+            rescue(static fn () => proc_nice(5), null, false);
             $said = serialize(self::survey($known, $address));
             for ($sent = 0; $sent < strlen($said); $sent += $part) {
                 $part = (int) fwrite($pair[1], substr($said, $sent));
@@ -364,6 +461,35 @@ final class Gateway
                 }
             }
             fclose($pair[1]);
+        } catch (Throwable $trouble) {
+            report($trouble);
+        } finally {
+            posix_kill(getmypid(), 9);
+        }
+    }
+
+    /** What is due, in a process of its own; while the one before is still at it, none. */
+    private static function round(): void
+    {
+        // The one before is still at what is due: then this one only says that the listener is there.
+        $busy = self::$round !== 0 && pcntl_waitpid(self::$round, $status, WNOHANG) === 0;
+        self::$brief = array_values(array_filter(self::$brief, static fn (int $one): bool => pcntl_waitpid($one, $status, WNOHANG) === 0));
+        $child = pcntl_fork();
+        if ($child !== 0) {
+            if (! $busy) {
+                self::$round = max(0, $child);
+            } elseif ($child > 0) {
+                self::$brief[] = $child;
+            }
+
+            return;
+        }
+        try {
+            self::child();
+            app()->forgetScopedInstances();
+            rescue(static fn () => proc_nice(5), null, false);
+            self::beat();
+            $busy || Work::round();
         } catch (Throwable $trouble) {
             report($trouble);
         } finally {
@@ -420,14 +546,18 @@ final class Gateway
         self::$private = $seen['private'];
         $wanted = [];
         foreach ($seen['lines'] as $one) {
-            $wanted[$one['key']] = new Line($one['key'], $one['own'], $one['bot'], $one['token'], $one['chat'], $one['hash']);
+            $wanted[$one['key']] = new Line($one['key'], $one['own'], $one['bot'], $one['token'], $one['chat'], $one['hash'], $one['small']);
+            $wanted[$one['key']]->says = $one['says'] ?? '';
         }
         foreach (self::$lines as $key => $line) {
             if (isset($wanted[$key]) && $line->same($wanted[$key])) {
+                $line->says = $wanted[$key]->says;
                 $wanted[$key] = $line;
             } else {
                 $line->close();
                 self::$notes['gone'][] = $line->own === null ? self::ALIVE : self::ALIVE.":$line->own";
+                // Written down by the next one that looks around, which is not left to wait for its turn.
+                self::$hurry = true;
             }
         }
         self::$lines = $wanted;
@@ -450,7 +580,7 @@ final class Gateway
                 continue;
             }
             try {
-                $line->socket = Socket::start(self::with(self::$address[0], $line->own === null ? self::PANEL : self::OWN), self::$private, $line->own === null ? 16_000_000 : self::OWN_BYTES);
+                $line->socket = Socket::start(self::with(self::$address[0], $line->small ? self::OWN : self::PANEL), self::$private, $line->small ? self::OWN_BYTES : 16_000_000);
                 $line->state = 'opening';
                 $opening++;
             } catch (Throwable $trouble) {
@@ -684,11 +814,11 @@ final class Gateway
     private static function hear(Line $line, string $message): void
     {
         // Most of what Zrzur sends is about something else. That is thrown away before it is taken apart.
-        if (! str_contains($message, '"InteractionCreate"') && ($line->own !== null || ! str_contains($message, '"Message"'))) {
+        if (! str_contains($message, '"InteractionCreate"') && ($line->small || ! str_contains($message, '"Message"'))) {
             return;
         }
         foreach (self::events($message) as $event) {
-            if (($event['type'] ?? null) === 'Message' && $line->own === null) {
+            if (($event['type'] ?? null) === 'Message' && ! $line->small) {
                 self::beside($line, static fn () => self::wrote($event), INF);
             }
             $asked = $event['interaction'] ?? null;
@@ -715,7 +845,14 @@ final class Gateway
             self::$heard = array_filter(self::$heard, static fn (float $at): bool => $at > $now - 900);
         }
         self::$heard[$id] = $now;
-        if ($line->own !== null && (! $line->takes($now) || count(array_filter(self::$waiting, static fn (array $one): bool => $one['line'] === $line->key)) >= self::LINED_UP)) {
+        $typing = ($asked['type'] ?? null) === 'Autocomplete';
+        if ($line->small && (! $line->takes($now, $typing) || count(array_filter(self::$waiting, static fn (array $one): bool => $one['line'] === $line->key)) >= self::LINED_UP)) {
+            // Too much at once for the bot of one server. Nobody who pressed stays without an answer: this one costs no work.
+            if (! $typing && $line->refuses($now)) {
+                $language = $line->says !== '' ? $line->says : Bot::language(is_string($asked['locale'] ?? null) ? $asked['locale'] : null);
+                self::$mouth->say($id, $key, ['type' => 'Message', 'data' => ['content' => (string) trans('ext-'.Bot::ID.'::chat.slow', [], $language), 'ephemeral' => true]], static function (): void {}, $now);
+            }
+
             return;
         }
         $first = Answer::first($asked);
@@ -743,11 +880,11 @@ final class Gateway
      */
     private static function beside(Line $line, Closure $work, float $born, string $ask = ''): void
     {
-        self::$waiting[] = ['line' => $line->key, 'own' => $line->own, 'work' => $work, 'born' => $born, 'urgent' => $ask !== '', 'ask' => $ask];
+        self::$waiting[] = ['line' => $line->key, 'own' => $line->own, 'small' => $line->small, 'work' => $work, 'born' => $born, 'urgent' => $ask !== '', 'ask' => $ask];
         self::reap();
     }
 
-    /** @param array{line: string, own: int|null, work: Closure, born: float, urgent: bool, ask: string} $one */
+    /** @param array{line: string, own: int|null, small: bool, work: Closure, born: float, urgent: bool, ask: string} $one */
     private static function start(array $one): void
     {
         $work = static function () use ($one): void {
@@ -773,12 +910,14 @@ final class Gateway
             return;
         }
         if ($child > 0) {
-            self::$working[$child] = ['line' => $one['line'], 'urgent' => $one['urgent'], 'ask' => $one['ask']];
+            self::$working[$child] = ['line' => $one['line'], 'small' => $one['small'], 'urgent' => $one['urgent'], 'ask' => $one['ask']];
 
             return;
         }
         try {
             self::child();
+            // What still owes its first answer hurries. All other work steps back behind the process that gives first answers.
+            $one['urgent'] || rescue(static fn () => proc_nice(5), null, false);
             $work();
         } finally {
             // Not an ordinary end: that would say goodbye on the connections the parent is still listening on.
@@ -827,11 +966,11 @@ final class Gateway
                 continue;
             }
             $calm = array_filter(self::$working, static fn (array $other): bool => $other['urgent'] === $one['urgent']);
-            $panel = count(array_filter($calm, static fn (array $other): bool => $other['line'] === 'panel'));
+            $panel = count(array_filter($calm, static fn (array $other): bool => ! $other['small']));
             $mine = count(array_filter($calm, static fn (array $other): bool => $other['line'] === $one['line']));
             if (match (true) {
-                $one['urgent'] => count($calm) < self::BESIDE_URGENT && $mine < ($one['own'] === null ? self::BESIDE_URGENT : self::BESIDE_ONE),
-                $one['own'] === null => $panel < self::BESIDE,
+                $one['urgent'] => count($calm) < self::BESIDE_URGENT && $mine < ($one['small'] ? self::BESIDE_ONE : self::BESIDE_URGENT),
+                ! $one['small'] => $panel < self::BESIDE,
                 default => count($calm) - $panel < self::BESIDE_OWN && $mine < self::BESIDE_ONE,
             }) {
                 unset(self::$waiting[$at]);
@@ -868,7 +1007,7 @@ final class Gateway
     /** Whether nobody has answered this one yet: two listeners may hear it while they hand over. */
     private static function fresh(mixed $id): bool
     {
-        return Bot::isId($id) && Cache::add('zrzurbot:seen:'.$id, true, 900);
+        return Bot::isId($id) && Seen::first($id);
     }
 
     /**

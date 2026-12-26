@@ -271,15 +271,19 @@ if ($phase === 'real') {
         return "h:support:$action:$ticket->uuid";
     };
     $answer = $press($button('take'));
+    // The first answer only says it is being worked on: what was asked for follows.
+    $until(fn () => $ticket->fresh()->assigned_id === $admin->id, 30);
     $is('take: '.$said($answer), $ticket->fresh()->assigned_id === $admin->id, $answer);
     $form = $press($button('answer').(str_ends_with($button('answer'), ':t') ? '' : ':t'));
     $is('answer opens a text form', ($form['type'] ?? '') === 'Modal', $form);
     $answer = $press((string) ($form['modal']['custom_id'] ?? "ht:support:answer:$ticket->uuid"), 'We restored the world from last night. @everyone');
+    $until(fn () => $ticket->messages()->where('text', 'like', 'We restored the world%')->exists(), 30);
     $is('answer sent: '.$said($answer), $ticket->messages()->where('text', 'like', 'We restored the world%')->where('side', 'team')->exists(), $answer);
     $answer = $press($button('solve'));
     if (str_contains($button('solve'), ':?')) {
         $answer = $press(substr($button('solve'), 0, -2));
     }
+    $until(fn () => $ticket->fresh()->state === Support\Models\Ticket::SOLVED, 30);
     $is('solve: '.$said($answer), $ticket->fresh()->state === Support\Models\Ticket::SOLVED, [$answer, $ticket->fresh()->state]);
     $from = $mark();
     Support\Desk::open($friend, $subject, $survival, 'zbot-e2e: please look at my server', [], [], null);

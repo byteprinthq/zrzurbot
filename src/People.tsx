@@ -25,7 +25,7 @@ export default function People() {
                 <ul className='zbot:grid'>
                     {data.links.map((person) => (
                         <li key={person.id} className='zbot-person zbot:flex zbot:flex-wrap zbot:items-center zbot:gap-x-4 zbot:gap-y-2 zbot:border-t zbot:border-border zbot:py-3 zbot:last:pb-0'>
-                            <div className='zbot:min-w-0 zbot:flex-[1_1_14rem]'>
+                            <div className='zbot:min-w-0 zbot:flex-[1_1_9rem]'>
                                 <p className='zbot:flex zbot:flex-wrap zbot:gap-x-2 zbot:text-sm'>
                                     <bdi className='zbot:font-medium zbot:wrap-anywhere'>{person.user}</bdi>
                                     <bdi title={person.zrzur} className='zbot:wrap-anywhere zbot-quiet'>@{person.name}</bdi>

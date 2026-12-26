@@ -54,6 +54,12 @@ final class Rule extends Model
         return $this->belongsTo(Server::class);
     }
 
+    /** Which bot says it; null is the panel's first. A bot that is gone says nothing any more. */
+    public function bot(): ?Own
+    {
+        return $this->own_id === null ? null : Own::query()->with('server')->find($this->own_id) ?? throw new Unusable('This bot is gone.');
+    }
+
     /** The webhook holds its key, so it is stored encrypted and never given out again. */
     public function webhookAddress(): ?string
     {

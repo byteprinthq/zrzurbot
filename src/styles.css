@@ -24,31 +24,31 @@
 
 /* The panel's quiet colour is hard to read on its cards. Mixed with the text colour it reaches more than 4.5 to 1, dark and light. */
 :root { --zbot-quiet: color-mix(in oklab, var(--muted-foreground) 22%, var(--foreground)); }
-.zbot-root, [role='dialog']:has(.zbot-dialog) { --muted-foreground: var(--zbot-quiet); --color-muted-foreground: var(--zbot-quiet); }
-.zbot-quiet, .zbot-root :is(p[class*='text-foreground/'], .input-help), [role='dialog']:has(.zbot-dialog) .input-help { color: var(--zbot-quiet); }
+.zbot-root, [role='dialog'][data-zrzurbot] { --muted-foreground: var(--zbot-quiet); --color-muted-foreground: var(--zbot-quiet); }
+.zbot-quiet, .zbot-root :is(p[class*='text-foreground/'], .input-help), [role='dialog'][data-zrzurbot] .input-help { color: var(--zbot-quiet); }
 
 /* In fields and menus the panel's ground is lighter, so the text moves further away from the middle: lighter in dark, darker in light. */
-.zbot-root input, [role='dialog']:has(.zbot-dialog) input { color: oklch(from var(--foreground) calc(l + (l - 0.5) * 0.35) c h); }
-.zbot-root input::placeholder, [role='dialog']:has(.zbot-dialog) input::placeholder { color: oklch(from var(--foreground) calc(l + (l - 0.5) * 0.14) c h); }
+.zbot-root input, [role='dialog'][data-zrzurbot] input { color: oklch(from var(--foreground) calc(l + (l - 0.5) * 0.35) c h); }
+.zbot-root input::placeholder, [role='dialog'][data-zrzurbot] input::placeholder { color: oklch(from var(--foreground) calc(l + (l - 0.5) * 0.14) c h); }
 [role='menu']:has(.zbot-item) { background: var(--card); }
 
 /* The panel itself stays left to right in Arabic; what belongs to this extension does not. */
 :is([role='dialog'], [role='menu']):has(:is(.zbot-dialog, .zbot-item)[dir='rtl']) { direction: rtl; text-align: start; }
 .zbot-dialog { text-align: start; }
-[role='dialog']:has(.zbot-dialog) h2 { padding: 0; }
+[role='dialog'][data-zrzurbot] h2 { padding: 0; }
 /* The arrow of a list stands at the end of its field, as in any other direction. */
-:is(.zbot-root, .zbot-dialog)[dir='rtl'] div:has(> input[role='combobox']) > button { right: auto; left: 0; }
+:is(.zbot-root, .zbot-dialog)[dir='rtl'] input[role='combobox'] ~ button { right: auto; left: 0; }
 :is(.zbot-root, .zbot-dialog)[dir='rtl'] input[role='combobox'] { padding-inline: 0.75rem 2.5rem; }
 
 @media (pointer: coarse), (max-width: 47.99rem) {
-    .zbot-root :is(button:not([role]), a), [role='dialog']:has(.zbot-dialog) button:not([role]) { min-block-size: 2.5rem; min-inline-size: 2.5rem; }
+    .zbot-root :is(button:not([role]), a), [role='dialog'][data-zrzurbot] button:not([role]) { min-block-size: 2.5rem; min-inline-size: 2.5rem; }
     /* The switch looks the same, but a finger finds 40 pixels. */
-    :is(.zbot-root, [role='dialog']:has(.zbot-dialog)) [role='switch'] { position: relative; }
-    :is(.zbot-root, [role='dialog']:has(.zbot-dialog)) [role='switch']::before { content: ''; position: absolute; inset: -0.5rem 0; }
+    :is(.zbot-root, [role='dialog'][data-zrzurbot]) [role='switch'] { position: relative; }
+    :is(.zbot-root, [role='dialog'][data-zrzurbot]) [role='switch']::before { content: ''; position: absolute; inset: -0.5rem 0; }
 }
 
 /* The panel writes its buttons and titles in capitals. Here they are in normal letters. */
-.zbot-root :is(button, a, h1, h2, h3, label, legend), [role='dialog']:has(.zbot-dialog) :is(button, h1, h2, h3, label) { text-transform: none; letter-spacing: normal; }
+.zbot-root :is(button, a, h1, h2, h3, label, legend), [role='dialog'][data-zrzurbot] :is(button, h1, h2, h3, label) { text-transform: none; letter-spacing: normal; }
 
 .zbot-more { color: var(--zbot-quiet); transition: color 150ms ease-out; }
 .zbot-more:is(:hover, [aria-expanded='true'], [data-popup-open]) { background: transparent; color: var(--foreground); }
@@ -64,8 +64,68 @@
 .zbot-mention { border: 1px solid var(--border); border-radius: 0.375rem; padding-inline: 0.25rem; }
 .zbot-link { color: var(--primary); text-decoration: underline; }
 .zbot-colour { inline-size: 3rem; block-size: 2.5rem; padding: 0.125rem; border: 1px solid var(--border); border-radius: var(--radius, 0.5rem); background: transparent; cursor: pointer; }
-.zbot-editor { max-block-size: min(65vh, 40rem); overflow-y: auto; padding-inline-end: 0.25rem; }
+.zbot-editor { display: grid; gap: 1.25rem; }
+:is(.zbot-editor, .zbot-long) { max-block-size: min(65vh, 40rem); overflow-y: auto; padding-inline-end: 0.25rem; }
+.zbot-editor .zbot-preview { align-self: start; }
+/* With room, the picture of the message stays beside the fields. */
+@media (min-width: 64rem) {
+    [role='dialog']:has(.zbot-editor) { max-inline-size: 62rem; inline-size: calc(100vw - 4rem); }
+    .zbot-editor { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 2rem; }
+    .zbot-editor .zbot-preview { position: sticky; inset-block-start: 0; }
+}
+.zbot-fold { display: flex; align-items: center; gap: 0.625rem; inline-size: 100%; min-block-size: 2.75rem; text-align: start; font-size: 0.875rem; }
+.zbot-fold:hover .zbot-quiet { color: var(--foreground); }
 
 @media (prefers-reduced-motion: reduce) {
     .zbot-tab { transition: none; }
 }
+
+/* A card in the chat: its colour runs along its beginning. */
+.zbot-embed { display: grid; gap: 0.25rem; padding: 0.625rem 0.875rem; border: 1px solid var(--border); border-inline-start: 4px solid; border-radius: var(--radius, 0.5rem); background: var(--card); }
+/* The four kinds of button Zrzur has. */
+.zbot-press { display: inline-flex; align-items: center; min-block-size: 2rem; max-inline-size: 100%; padding: 0.25rem 0.875rem; border-radius: var(--radius, 0.5rem); font-size: 0.875rem; font-weight: 500; overflow-wrap: anywhere; }
+.zbot-paint { inline-size: 0.75rem; block-size: 0.75rem; border-radius: 0.25rem; }
+.zbot-swatch { display: inline-flex; align-items: center; gap: 0.5rem; min-block-size: 2.25rem; }
+.zbot-paint-Primary { background: var(--primary); color: var(--primary-foreground); }
+.zbot-paint-Secondary { background: var(--secondary, var(--muted)); color: var(--foreground); box-shadow: inset 0 0 0 1px var(--border); }
+.zbot-paint-Success { background: oklch(0.52 0.13 155); color: white; }
+.zbot-paint-Danger { background: oklch(0.53 0.19 25); color: white; }
+.zbot-bot { display: grid; align-content: center; gap: 0.125rem; padding-block: 0.375rem; }
+
+/* Who may do what where. */
+/* What the bot will say may be in another language than the page: each text keeps its own order, the page decides the side it starts on. */
+:where([dir='rtl']) :is(.zbot-preview, .zbot-said > span) { text-align: right; }
+.zbot-preview * { unicode-bidi: plaintext; }
+/* A wide table scrolls in its own box, it never makes the page wider than the screen. */
+.zbot-page, .zbot-page [role='tabpanel'] { grid-template-columns: minmax(0, 1fr); }
+.zbot-table { max-inline-size: 100%; overflow-x: auto; }
+.zbot-table:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
+.zbot-table table { inline-size: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+.zbot-table th { padding: 0.5rem 0.625rem; font-weight: 500; white-space: nowrap; }
+.zbot-table thead th { color: var(--zbot-quiet); text-align: center; }
+.zbot-table :is(tbody th, thead th:first-child) { position: sticky; inset-inline-start: 0; background: var(--card); text-align: start; padding-inline-start: 0; max-inline-size: 11rem; overflow: hidden; text-overflow: ellipsis; }
+.zbot-table tbody tr { border-top: 1px solid var(--border); }
+.zbot-table td { padding: 0; }
+.zbot-cell { display: grid; place-items: center; inline-size: 100%; min-block-size: 2.5rem; border-radius: 0.375rem; transition: background 140ms ease; }
+.zbot-cell:not(:disabled) { cursor: pointer; }
+.zbot-cell:hover:not(:disabled) { background: color-mix(in oklab, var(--foreground) 8%, transparent); }
+.zbot-cell:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: -2px; }
+
+/* The form, and beside it how it will look. */
+.zbot-beside { display: grid; gap: 1.5rem; align-items: start; }
+@media (min-width: 64rem) { .zbot-beside { grid-template-columns: minmax(0, 36rem) minmax(16rem, 24rem); gap: 3rem; } }
+.zbot-paintpot { inline-size: 2.25rem; block-size: 2.25rem; border-radius: var(--radius, 0.5rem); box-shadow: 0 0 0 2px var(--card); cursor: pointer; transition: transform 140ms ease; }
+.zbot-paintpot[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--primary); }
+.zbot-paintpot:active { transform: scale(0.94); }
+.zbot-paintpot:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 4px; }
+
+/* What the bot says, line by line. */
+.zbot-said { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; inline-size: 100%; min-block-size: 2.75rem; padding: 0.5rem 0.25rem; border-top: 1px solid var(--border); text-align: start; font-size: 0.875rem; cursor: pointer; transition: background 140ms ease; }
+.zbot-said:hover { background: color-mix(in oklab, var(--foreground) 5%, transparent); }
+.zbot-said:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: -2px; border-radius: var(--radius, 0.5rem); }
+.zbot-said > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zbot-part { min-block-size: 2rem; padding: 0.25rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius, 0.5rem); font-size: 0.8125rem; cursor: pointer; transition: border-color 140ms ease, transform 140ms ease; }
+.zbot-part:hover { border-color: var(--primary); }
+.zbot-part:active { transform: scale(0.97); }
+.zbot-part:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .zbot-paintpot, .zbot-said, .zbot-part { transition: none; } }

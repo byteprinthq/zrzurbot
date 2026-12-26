@@ -62,6 +62,18 @@ final class Codes
         return Cache::pull($place) === null ? null : $kept;
     }
 
+    /**
+     * The same for somebody whose sign-in shows that this account of Zrzur is theirs. The caller has asked that.
+     *
+     * @return array{zrzur: string, name: string, number: string, interaction: string, key: string}|null
+     */
+    public static function known(string $code): ?array
+    {
+        $kept = self::look($code);
+
+        return $kept === null || Cache::pull(self::place($code)) === null ? null : $kept;
+    }
+
     private static function place(string $code): string
     {
         return 'zrzurbot:code:'.hash('sha256', $code);

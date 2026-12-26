@@ -29,8 +29,17 @@ final class Sense extends Command
 
     protected $description = 'Tell Zrzur what happened on the panel.';
 
+    /** @var \Illuminate\Support\Collection<string, \stdClass>|null what was seen last time, read once */
+    private ?\Illuminate\Support\Collection $known = null;
+
     public function handle(): int
     {
+        return Bot::together($this->go(...));
+    }
+
+    private function go(): int
+    {
+        $this->known = null;
         if (! Bot::speaks()) {
             return self::SUCCESS;
         }
@@ -49,7 +58,7 @@ final class Sense extends Command
     private function activity(): void
     {
         $newest = (int) DB::table('activity_logs')->max('id');
-        $mark = DB::table('zrzurbot_seen')->where('name', 'activity')->value('count');
+        $mark = $this->known()->get('activity')?->count;
         if ($mark !== null) {
             $found = DB::table('activity_logs')->where('id', '>', $mark)->where('id', '<=', $newest)->whereIn('event', array_keys(self::ACTIVITY))->orderBy('id')->limit(500)->get(['id', 'event', 'actor_type', 'actor_id', 'properties']);
             $server = (new Server)->getMorphClass();
@@ -71,7 +80,7 @@ final class Sense extends Command
                 $newest = (int) $found->last()->id;
             }
         }
-        DB::table('zrzurbot_seen')->upsert([['name' => 'activity', 'count' => $newest]], ['name'], ['count']);
+        $this->write('activity', ['count' => $newest]);
     }
 
     /** @param list<Rule> $rules */
@@ -116,12 +125,12 @@ final class Sense extends Command
         if ($wanting === [] && ! Prefs::query()->whereNotNull('chosen_at')->exists()) {
             return;
         }
-        $after = (int) (DB::table('zrzurbot_seen')->where('name', 'cursor')->value('count') ?? 0);
+        $after = (int) ($this->known()->get('cursor')?->count ?? 0);
         $until = microtime(true) + self::SECONDS;
         $silent = [];
         $asked = 0;
         $last = 0;
-        $all = Server::query()->with(['node', 'egg', 'allocation'])->where('id', '>', $after)->orderBy('id')->limit(2000)->get();
+        $all = Server::query()->with(['node', 'egg', 'allocation', 'transfer'])->where('id', '>', $after)->orderBy('id')->limit(2000)->get();
         foreach ($all as $server) {
             if ($asked >= self::MOST_SERVERS || microtime(true) > $until) {
                 break;
@@ -139,7 +148,7 @@ final class Sense extends Command
         }
         // From the start again once all were seen.
         $done = $all->count() < 2000 && ($all->isEmpty() || $last === $all->last()->id);
-        DB::table('zrzurbot_seen')->upsert([['name' => 'cursor', 'count' => $done ? 0 : $last]], ['name'], ['count']);
+        $this->write('cursor', ['count' => $done ? 0 : $last]);
     }
 
     private function server(Server $server, Reading $now): void
@@ -191,16 +200,32 @@ final class Sense extends Command
                 $memory = false;
             }
         }
-        DB::table('zrzurbot_seen')->upsert([['name' => $name, 'state' => $state, 'count' => $count, 'disk' => $disk, 'memory' => $memory]], ['name'], ['state', 'count', 'disk', 'memory']);
+        $this->write($name, ['state' => $state, 'count' => $count, 'disk' => $disk, 'memory' => $memory]);
+    }
+
+    /** @return \Illuminate\Support\Collection<string, \stdClass> */
+    private function known(): \Illuminate\Support\Collection
+    {
+        return $this->known ??= DB::table('zrzurbot_seen')->get()->keyBy('name');
+    }
+
+    /** Written only when something is different. @param array<string, mixed> $values */
+    private function write(string $name, array $values): void
+    {
+        $before = $this->known()->get($name);
+        if ($before !== null && array_all($values, static fn (mixed $value, string $key): bool => $before->$key == $value)) {
+            return;
+        }
+        DB::table('zrzurbot_seen')->upsert([['name' => $name] + $values], ['name'], array_keys($values));
     }
 
     private function seen(string $name): object
     {
-        return DB::table('zrzurbot_seen')->where('name', $name)->first() ?? (object) ['state' => '', 'count' => 0, 'disk' => false, 'memory' => false];
+        return $this->known()->get($name) ?? (object) ['state' => '', 'count' => 0, 'disk' => false, 'memory' => false];
     }
 
     private function keep(string $name, string $state, int $count): void
     {
-        DB::table('zrzurbot_seen')->upsert([['name' => $name, 'state' => $state, 'count' => $count]], ['name'], ['state', 'count']);
+        $this->write($name, compact('state', 'count'));
     }
 }

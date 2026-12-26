@@ -66,7 +66,7 @@ final class People
             $query->whereIn('id', $mine);
         }
         // The bot of one server knows no other, whoever asks.
-        if (Bot::$own !== null) {
+        if (Bot::single()) {
             $query->whereKey(Bot::$own->server_id);
         }
         if ($search !== '') {

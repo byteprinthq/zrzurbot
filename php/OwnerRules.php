@@ -34,7 +34,8 @@ final class OwnerRules
     public static function still(Rule $rule): bool
     {
         if ($rule->server_id === null) {
-            return true;
+            // The further bot it goes through may be switched off or gone.
+            return $rule->own_id === null || rescue(static fn (): bool => $rule->bot()?->runs() === true, false, false);
         }
         $user = User::query()->find($rule->user_id);
         if ($rule->own_id !== null) {

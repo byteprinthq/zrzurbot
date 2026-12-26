@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ZrzurBot;
 
+use Closure;
 use Pterodactyl\Facades\Extensions;
 use Pterodactyl\Services\Extensions\ExtensionSettings;
 
@@ -23,17 +24,54 @@ final class Bot
     /** Set in the long-running listener: the panel keeps one copy of the settings per process, which would never change there. */
     public static bool $fresh = false;
 
-    /** The bot of one server while it is the one that speaks; null: the bot of the panel. See Own::as(). */
+    private static ?ExtensionSettings $once = null;
+
+    /** The bot that speaks: a further one of the panel, or the bot of one server; null: the panel's first. See Own::as(). */
     public static ?Own $own = null;
 
-    public static function settings(): ExtensionSettings
+    /** Of the bot that speaks. The bot of one server has few of its own, and what counts for all comes from the panel's. */
+    public static function settings(): ExtensionSettings|Kept
     {
-        return self::$fresh ? new ExtensionSettings(self::ID) : Extensions::settings(self::ID);
+        return self::$own !== null && self::$own->server_id === null ? new Kept(self::$own, self::panel()) : self::panel();
+    }
+
+    public static function panel(): ExtensionSettings
+    {
+        return self::$once ?? (self::$fresh ? new ExtensionSettings(self::ID) : Extensions::settings(self::ID));
+    }
+
+    /**
+     * One piece of work that nobody presses a button for: its settings are read once, not anew for every word. What it writes itself it sees.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $work
+     * @return T
+     */
+    public static function together(Closure $work): mixed
+    {
+        $before = self::$once;
+        if ($before === null) {
+            // The same object the rest of this process asks, read again: what another process wrote counts, and so does what is written now.
+            self::$once = self::panel();
+            self::$once->all();
+        }
+        try {
+            return $work();
+        } finally {
+            self::$once = $before;
+        }
+    }
+
+    /** The bot of one server speaks: it knows no other server, and has no private chat. */
+    public static function single(): bool
+    {
+        return self::$own !== null && self::$own->server_id !== null;
     }
 
     public static function text(string $key): string
     {
-        if (self::$own !== null) {
+        if (self::single()) {
             $own = match ($key) {
                 'token' => self::$own->secret(),
                 'bot_id' => self::$own->bot_id,
@@ -67,13 +105,19 @@ final class Bot
     /** @return list<string> */
     public static function many(string $key): array
     {
-        $value = self::$own !== null && in_array($key, ['channels', 'roles'], true) ? self::$own->{$key} : self::settings()->get($key, []);
+        $value = self::single() && in_array($key, ['channels', 'roles'], true) ? self::$own->{$key} : self::settings()->get($key, []);
 
         return is_array($value) ? array_values(array_filter($value, is_string(...))) : [];
     }
 
     /** The commands of the chat. Each can be switched off or narrowed; /unlink never is. */
-    public const array COMMANDS = ['help', 'link', 'servers', 'server', 'console', 'players', 'backup', 'schedule', 'status', 'tickets'];
+    public const array COMMANDS = ['help', 'link', 'servers', 'server', 'console', 'players', 'backup', 'schedule', 'status', 'tickets', ...Shopping::COMMANDS];
+
+    /** Those that can do something on this panel. @return list<string> */
+    public static function commands(): array
+    {
+        return Shopping::there() ? self::COMMANDS : array_values(array_diff(self::COMMANDS, Shopping::COMMANDS));
+    }
 
     /** @return list<string> */
     public static function actions(): array
@@ -91,16 +135,16 @@ final class Bot
         return array_values(array_diff($set, $off));
     }
 
-    /** @return array{on: bool, roles: list<string>, channels: list<string>} empty lists: the limits for all commands alone */
+    /** @return array{on: bool, roles: list<string>, people: list<string>, channels: list<string>, closed: list<string>, private: bool, wait: int, share: bool, name: string, about: string} empty lists: the limits for all commands alone */
     public static function commandRule(string $command): array
     {
         $panel = self::settings()->get('command_rules');
         $on = ! is_array($panel) || ($panel[$command]['on'] ?? true) !== false;
         // What the administrator switched off stays off for the bots of the servers. Who may use it where is said by each bot itself.
-        $all = self::$own === null ? $panel : self::$own->commands;
-        $one = is_array($all) && is_array($all[$command] ?? null) ? $all[$command] : [];
+        $all = self::single() ? self::$own->commands : $panel;
+        $rule = Access::rule(is_array($all) && is_array($all[$command] ?? null) ? $all[$command] : []);
 
-        return ['on' => $on && ($one['on'] ?? true) !== false, 'roles' => array_values(array_filter((array) ($one['roles'] ?? []), is_string(...))), 'channels' => array_values(array_filter((array) ($one['channels'] ?? []), is_string(...)))];
+        return ['on' => $on && $rule['on']] + $rule;
     }
 
     /** Whether owners of servers may set messages for their own server. */
@@ -125,6 +169,12 @@ final class Bot
     public static function cardColour(): string
     {
         return preg_match('/^#[0-9A-Fa-f]{6}$/D', self::text('card_colour')) === 1 ? self::text('card_colour') : '';
+    }
+
+    /** A line of the owner under every card, for example the address of the shop; empty: none. */
+    public static function foot(): string
+    {
+        return self::text('foot');
     }
 
     public static function api(): string
@@ -167,6 +217,12 @@ final class Bot
         return 'en';
     }
 
+    /** Everybody is answered in the bot's own language, whatever language theirs is. */
+    public static function fixed(): bool
+    {
+        return self::settings()->get('fixed') === true;
+    }
+
     /** The language of messages nobody asked for. */
     public static function ownLanguage(): string
     {
@@ -176,9 +232,16 @@ final class Bot
     /** @param array<string, string|int> $names */
     public static function say(string $key, string $language, array $names = []): string
     {
-        $text = trans('ext-'.self::ID."::chat.$key", $names, $language);
+        $own = Texts::of($language)[$key] ?? null;
+        $text = $own === null ? trans('ext-'.self::ID."::chat.$key", $names, $language) : Texts::fill($own, $names);
 
-        return is_string($text) ? $text : $key;
+        if (! is_string($text)) {
+            return $key;
+        }
+
+        // A command that has another name here is called by that.
+        return self::ready() && str_contains($text, '/') && ($called = Access::names()) !== []
+            ? (string) preg_replace_callback('~(?<![\w/.:])/('.implode('|', array_keys($called)).')(?![\w/-])~u', static fn (array $found): string => '/'.$called[$found[1]], $text) : $text;
     }
 
     public static function address(): string

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace ZrzurBot;
 
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
@@ -20,16 +22,21 @@ final class ZrzurBotProvider extends ExtensionProvider
     public function boot(): void
     {
         $this->loadExtensionTranslations();
-        $this->registerApiRoutes();
-        $this->registerWebRoutes($this->extensionPath('routes', 'zrzur.php'));
+        // Only for our own addresses: routes nobody asks for make every page of the panel slower.
+        if (OwnRoutes::needed($this->id())) {
+            $this->registerApiRoutes();
+            $this->registerWebRoutes($this->extensionPath('routes', 'zrzur.php'));
+        }
         $this->registerCommands([Watch::class, Sense::class, Network::class, Listener::class]);
         $this->registerPermissions((string) trans('ext-zrzurbot::ui.rights'), ['messages' => (string) trans('ext-zrzurbot::ui.right_messages'), 'bot' => (string) trans('ext-zrzurbot::ui.right_bot')]);
-        $this->registerSchedule(fn (Schedule $schedule) => $schedule->command('zrzurbot:events')->everyMinute()->when(Work::events(...))->withoutOverlapping(10)->runInBackground());
+        $this->registerSchedule(fn (Schedule $schedule) => $schedule->command('zrzurbot:events')->everyMinute()->when(static fn (): bool => ! Gateway::rounds() && Work::events())->withoutOverlapping(10)->runInBackground());
         $this->listenToServerOperations(Listen::operation(...));
+        Event::listen(QueryExecuted::class, Mark::query(...));
         Listen::start();
         Along::with($this->id(), OwnerController::known(...));
-        $this->registerSchedule(fn (Schedule $schedule) => $schedule->command('zrzurbot:watch')->everyMinute()->when(Work::watch(...))->withoutOverlapping(10)->runInBackground());
+        $this->registerSchedule(fn (Schedule $schedule) => $schedule->command('zrzurbot:watch --apart')->everyMinute()->when(static fn (): bool => ! Gateway::rounds() && Work::watch())->withoutOverlapping(10)->runInBackground());
         Byline::listen();
+        Buyers::listen();
         $this->registerSchedule(fn (Schedule $schedule) => $schedule->command('zrzurbot:listen')->everyMinute()->when(Work::listen(...))->runInBackground());
 
         // The panel forgets settings by itself when an extension is removed, but not tables, and it knows nothing about the chat.
@@ -56,7 +63,18 @@ final class ZrzurBotProvider extends ExtensionProvider
                 Schema::dropIfExists('zrzurbot_links');
                 Schema::dropIfExists('zrzurbot_people');
                 Schema::dropIfExists('zrzurbot_bots');
+                Schema::dropIfExists('zrzurbot_notes');
+                Schema::dropIfExists('zrzurbot_requests');
+                Schema::dropIfExists('zrzurbot_texts');
+                Schema::dropIfExists('zrzurbot_buyers');
                 DB::table('migrations')->where('migration', 'like', '%_zrzurbot_%')->delete();
+                // The listener's two files. Last, because what the panel still writes about this removal would make one again.
+                app()->terminating(static function (): void {
+                    rescue(static fn () => Cache::forget('zrzurbot:changed'), report: false);
+                    foreach (['zrzurbot-changed', 'zrzurbot-listen.lock'] as $file) {
+                        @unlink(storage_path("framework/$file"));
+                    }
+                });
             }
         });
 

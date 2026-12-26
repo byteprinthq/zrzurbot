@@ -1,6 +1,7 @@
 import { Button, Dialog, httpErrorToHuman, toast } from '@pterodactyl/sdk';
 import { type ReactNode, useState } from 'react';
 import { useWords } from './words';
+import { mark } from './mark';
 
 export type Tone = 'good' | 'wait' | 'bad' | 'none';
 
@@ -35,7 +36,7 @@ export function Sure({ title, text, yes, busy, onYes, onClose }: { title: string
     return (
         <Dialog open onClose={onClose} title={title} description={text} preventExternalClose={busy} hideCloseIcon>
             <Dialog.Footer>
-                <span hidden dir={dir} className='zbot-dialog' />
+                <span hidden dir={dir} ref={mark} className='zbot-dialog' />
                 <Button isSecondary disabled={busy} onClick={onClose}>{t('cancel')}</Button>
                 <Button color='red' isLoading={busy} onClick={onYes}>{yes}</Button>
             </Dialog.Footer>

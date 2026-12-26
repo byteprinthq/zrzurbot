@@ -47,10 +47,16 @@ final class Tell
         return $rules->count();
     }
 
+    /** @return list<int> further bots that can write */
+    private static function more(): array
+    {
+        return Own::more()->whereNotNull('chat_id')->get()->filter(static fn (Own $one): bool => $one->runs())->modelKeys();
+    }
+
     private static function may(Rule $rule, string $event): bool
     {
         if ($rule->server_id === null) {
-            return Bot::ready();
+            return $rule->own_id === null ? Bot::ready() : in_array($rule->own_id, self::more(), true);
         }
 
         return in_array($event, Events::OWNER, true) && ($rule->own_id === null ? Bot::ready() && Bot::ownersMay() : Own::allowed());

@@ -75,7 +75,7 @@ $is('it signs in', $until(fn () => ZrzurBot\Gateway::running() && ZrzurBot\Gatew
 $took = microtime(true) - $began;
 // Fields 14 and 15 of the process, in hundredths of a second: what the start really costs, however busy the machine is.
 $used = array_sum(array_slice(explode(' ', (string) preg_replace('/^.*\) /', '', (string) @file_get_contents('/proc/'.($listeners()[0] ?? 0).'/stat'))), 11, 2)) / 100;
-printf("  signed in %.1f s after the start, %.1f s of processor time (usual: 3)\n", $took, $used);
+printf("  signed in %.1f s after the start, %.1f s of processor time (usual: 3 on a panel with forty extensions, less than 1 with this one alone)\n", $took, $used);
 $is('the start costs no more than three times the usual', $used > 0 && $used < 9, $used);
 $is('running, so none is started', ZrzurBot\Gateway::running() && ! ZrzurBot\Work::listen());
 $first = $listeners();
@@ -91,6 +91,12 @@ $asked = microtime(true);
 $is('a command is answered', $until(fn () => isset($zrzur('callbacks')[$id]), 8), $zrzur('callbacks'));
 printf("  answered after %d ms\n", (int) ((microtime(true) - $asked) * 1000));
 $is('it pings', $until(fn () => is_file("$dir/pings"), 30));
+
+// What is due every minute is done by the listener itself: the scheduler starts nothing while it runs.
+store(function (array &$all): void { $all['server']['channels'] = [['channel_type' => 'TextChannel', '_id' => '01R00M0000000000000000000A', 'name' => 'servers']]; });
+$card = ZrzurBot\Post::query()->forceCreate(['server_id' => Pterodactyl\Models\Server::query()->where('name', 'Survival')->value('id'), 'channel_id' => '01R00M0000000000000000000A', 'card' => true, 'alerts' => []]);
+$is('the listener writes a card by itself', $until(fn () => $card->fresh()->message_id !== null, 150), $card->fresh()->only(['problem', 'message_id']));
+$card->delete();
 
 if (($argv[1] ?? '') === 'deaf') {
     $part('a connection that died without a word');
@@ -132,6 +138,12 @@ unlink("$dir/slow");
 $press($run.'000000000000000000005');
 $is('the listener still answers after that', $until(fn () => $answered([$run.'000000000000000000005']) === 1, 8));
 $is('one listener, no leftovers', $until(fn () => count($listeners()) === 1, 10), $listeners());
+
+$part('the word that a first answer arrived never comes');
+file_put_contents("$dir/lost", '1');
+$press($one = $run.'000000000000000000006');
+$is('the answer is finished all the same', $until(fn () => in_array("PATCH /interactions/$one/tok/original", $zrzur('log') ?? [], true), 20), array_slice($zrzur('log') ?? [], -6));
+unlink("$dir/lost");
 
 $part('an update: the successor signs in before the old one ends');
 $old = $listeners()[0] ?? 0;
@@ -203,7 +215,34 @@ if (! in_array($new, $listeners(), true)) {
     $new = $listeners()[0] ?? 0;
 }
 printf("  memory %s after the start, %s after %d s more\n", $first, $memory($new), (int) (getenv('WATCH_SECONDS') ?: 60));
+$token = ZrzurBot\Bot::text('token');
 ZrzurBot\Bot::settings()->set('token', '');
 $is('without the token it ends by itself', $until(fn () => ! ZrzurBot\Gateway::running(), 40));
+
+$again = function () use ($until, $token, $listeners): void {
+    ZrzurBot\Bot::settings()->set('token', $token);
+    Illuminate\Support\Facades\Cache::forget('zrzurbot:listen-wait');
+    Illuminate\Support\Facades\Artisan::call('schedule:run');
+    $until(fn () => ZrzurBot\Gateway::listening() && $listeners() !== [], 60);
+};
+$part('a web that does not share its storage with the listener');
+$again();
+$shared = storage_path();
+@mkdir("$dir/other/framework", 0777, true);
+app()->useStoragePath("$dir/other");
+$is('a bot that runs reads as connected there too', ZrzurBot\Gateway::listening(), $listeners());
+// Past the first looks of a new listener, so that only the change itself can tell it.
+sleep(40);
+ZrzurBot\Bot::settings()->set('token', '');
+$is('and what is changed there reaches the listener', $until(fn () => $listeners() === [], 90), $listeners());
+app()->useStoragePath($shared);
+
+$part('the file that says something changed cannot be written');
+$again();
+sleep(40);
+chmod(storage_path('framework/zrzurbot-changed'), 0444);
+ZrzurBot\Bot::settings()->set('token', '');
+$is('the listener still learns of it within half a minute', $until(fn () => $listeners() === [], 40), $listeners());
+chmod(storage_path('framework/zrzurbot-changed'), 0666);
 printf("%d fine, %d wrong.\n", $good, $bad);
 exit($bad ? 1 : 0);

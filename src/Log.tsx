@@ -8,8 +8,29 @@ import { ago, useWords } from './words';
 const tones: Record<LogEntry['state'], Tone> = { sent: 'good', waiting: 'wait', failed: 'bad' };
 const filters = ['all', 'failed', 'waiting'] as const;
 
-export default function Log() {
+/** One line of the log, here and on the first page. */
+export function Entry({ one }: { one: LogEntry }) {
     const { t, locale } = useWords();
+    const what = (one: LogEntry) => (one.title ? one.title : one.kind === 'command' ? t('log_command', { name: one.event, who: one.who ?? '?' }) : one.event === 'test' ? t('log_test') : t(`evn_${one.event}`));
+
+    return (
+        <div className='zbot:min-w-0 zbot:flex-[1_1_18rem]'>
+            <p className='zbot:flex zbot:items-baseline zbot:gap-2 zbot:text-sm zbot:font-medium'>
+                <Dot tone={tones[one.state]} />
+                <span className='zbot:min-w-0 zbot:wrap-anywhere'>{what(one)} <bdi className='zbot:font-normal zbot-quiet'>{one.server ?? one.subject}</bdi></span>
+            </p>
+            <p className='zbot:mt-1 zbot:flex zbot:flex-wrap zbot:gap-x-4 zbot:ps-4 zbot:text-xs zbot-quiet'>
+                <span>{t(`state_${one.state}`)}{one.at && <> <time dateTime={one.at}>{ago(one.at, locale)}</time></>}</span>
+                {one.rule && <span>{t('log_to', { name: one.rule })}</span>}
+                {one.reason && <span>{one.why ?? t(`reason_${one.reason}`)}</span>}
+                {one.due && one.tries > 0 && <span>{t('log_next', { when: ago(one.due, locale) })}</span>}
+            </p>
+        </div>
+    );
+}
+
+export default function Log() {
+    const { t } = useWords();
     const client = useQueryClient();
     const { busy, work } = useWork();
     const [only, setOnly] = useState<(typeof filters)[number]>('all');
@@ -18,7 +39,6 @@ export default function Log() {
     const [retried, setRetried] = useState<number | null>(null);
     const { data, error, refetch, isFetching } = useQuery({ queryKey: ['zbot', 'log', only, page], queryFn: () => getLog(page, only), refetchInterval: 15_000, placeholderData: (before) => before });
     const reload = () => client.invalidateQueries({ queryKey: ['zbot', 'log'] });
-    const what = (one: LogEntry) => (one.title ? one.title : one.kind === 'command' ? t('log_command', { name: one.event, who: one.who ?? '?' }) : one.event === 'test' ? t('log_test') : t(`evn_${one.event}`));
 
     return (
         <Card title={t('log_title')} className='zbot-log' actions={<Button size='small' isSecondary disabled={!data?.total} onClick={() => setSure(true)}>{t('log_clear')}</Button>}>
@@ -38,18 +58,7 @@ export default function Log() {
                 <ul className='zbot:grid'>
                     {data.entries.map((one) => (
                         <li key={one.id} className='zbot-entry zbot:flex zbot:flex-wrap zbot:items-center zbot:gap-x-4 zbot:gap-y-2 zbot:border-t zbot:border-border zbot:py-3'>
-                            <div className='zbot:min-w-0 zbot:flex-[1_1_18rem]'>
-                                <p className='zbot:flex zbot:items-baseline zbot:gap-2 zbot:text-sm zbot:font-medium'>
-                                    <Dot tone={tones[one.state]} />
-                                    <span className='zbot:min-w-0 zbot:wrap-anywhere'>{what(one)} <bdi className='zbot:font-normal zbot-quiet'>{one.server ?? one.subject}</bdi></span>
-                                </p>
-                                <p className='zbot:mt-1 zbot:flex zbot:flex-wrap zbot:gap-x-4 zbot:ps-4 zbot:text-xs zbot-quiet'>
-                                    <span>{t(`state_${one.state}`)}{one.at && <> <time dateTime={one.at}>{ago(one.at, locale)}</time></>}</span>
-                                    {one.rule && <span>{t('log_to', { name: one.rule })}</span>}
-                                    {one.reason && <span>{one.why ?? t(`reason_${one.reason}`)}</span>}
-                                    {one.due && one.tries > 0 && <span>{t('log_next', { when: ago(one.due, locale) })}</span>}
-                                </p>
-                            </div>
+                            <Entry one={one} />
                             {one.kind !== 'command' && one.state === 'failed' && one.event !== 'test' && (
                                 <Button size='small' isSecondary isLoading={busy && retried === one.id} onClick={() => { setRetried(one.id); void work(async () => { await retryLog(one.id); await reload(); }); }}>{t('log_retry')}</Button>
                             )}

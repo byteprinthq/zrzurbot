@@ -55,15 +55,18 @@ function check_component(array $one, array &$seen): void
 
 function check_message(array $message, bool $new, bool $channel = false): void
 {
-    only($message, ['content', 'embeds', 'components', 'ephemeral', 'flags'], 'message');
+    only($message, ['content', 'embeds', 'components', 'ephemeral', 'flags', ...($new && $channel ? ['masquerade'] : [])], 'message');
+    isset($message['masquerade']) && only($message['masquerade'], ['name'], 'masquerade');
+    isset($message['masquerade']) && text('masquerade name', $message['masquerade']['name'], 1, 32);
     // Editing a message of a channel refuses an empty text, all others take it.
     isset($message['content']) && text('content', $message['content'], $channel && ! $new ? 1 : 0, 2000, false);
     rule(count($message['embeds'] ?? []) <= 10, 'too many embeds');
     $sum = mb_strlen($message['content'] ?? '');
     foreach ($message['embeds'] ?? [] as $embed) {
-        only($embed, ['title', 'description', 'url', 'colour', 'fields', 'footer', 'timestamp'], 'embed');
+        only($embed, ['title', 'description', 'url', 'colour', 'fields', 'footer', 'timestamp', 'image_url'], 'embed');
         isset($embed['title']) && text('embed title', $embed['title'], 1, 256);
         isset($embed['description']) && text('embed description', $embed['description'], 1, 4096, false);
+        isset($embed['image_url']) && rule(preg_match('~^https?://[^/\s]\S*$~i', $embed['image_url']) === 1 && mb_strlen($embed['image_url']) <= 2048, 'embed image');
         isset($embed['colour']) && rule(preg_match('/^#[0-9A-F]{6}$/i', $embed['colour']) === 1, 'embed colour');
         rule(count($embed['fields'] ?? []) <= 25, 'too many fields');
         $sum += mb_strlen(($embed['title'] ?? '').($embed['description'] ?? '').($embed['footer']['text'] ?? ''));
@@ -131,7 +134,7 @@ function check_commands(array $commands): void
         $optional = false;
         foreach ($command['options'] ?? [] as $option) {
             only($option, ['type', 'name', 'description', 'description_localizations', 'required', 'autocomplete', 'max_length', 'min_length'], 'option');
-            rule(in_array($option['type'], ['String', 'Boolean', 'Integer'], true), 'option type');
+            rule(in_array($option['type'], ['String', 'Boolean', 'Integer', 'User'], true), 'option type');
             rule(preg_match('/^[\p{Ll}\p{Lo}\p{N}_-]{1,32}$/u', $option['name']) === 1, 'option name');
             rule($option['type'] === 'String' || ! isset($option['autocomplete']), 'autocomplete');
             rule(! ($optional && ($option['required'] ?? false)), 'required options come first');

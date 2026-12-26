@@ -23,7 +23,7 @@ final class Menu
 
     public static function for(User $user, ?string $language = null): self
     {
-        $language ??= Bot::language($user->language);
+        $language ??= Bot::fixed() ? Bot::ownLanguage() : Bot::language($user->language);
 
         return new self(new Cards($language), $user, $language);
     }

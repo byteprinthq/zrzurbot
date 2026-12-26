@@ -5,7 +5,7 @@ message when something goes wrong. You host no extra program: the panel itself k
 
 Made by [Zrzur](https://zrzur.com), part of [Byteprint](https://github.com/byteprinthq): extensions and a new look for Pterodactyl v2.
 
-![The page Zrzur Bot of a connected bot](art/page.webp)
+![The page Zrzur Bot with three bots: the connection, what needs attention, the numbers of the shop and what the bot did last](art/page.webp)
 
 ## What you get
 
@@ -23,6 +23,11 @@ In the chat, for everybody who connected their panel account:
 | `/schedule` | The schedules: run one, switch one on or off |
 | `/status` | For administrators: nodes, servers running, memory, and what is wrong now |
 | `/tickets` | With the extension Support: read a ticket and answer it |
+| `/shop` | With the extension Shop: products, order a server, buy one as a present |
+| `/wallet` | With Shop: credit and last payments, top up, redeem a code, open a present, say "I have paid" |
+| `/orders` | With Shop: renew, renew by itself, make larger, show the code of a present or take it back |
+| `/customer` | With Shop, for its team: one person's credit, orders and requests, give or take credit |
+| `/sales` | With Shop, for its team: numbers, stock, payments to confirm, new gift and discount codes |
 
 With the extensions Alerts and Automation the menu of a server also switches their rules on and off. With Switch Game it shows the games that are kept.
 
@@ -46,6 +51,33 @@ By itself, by rules you make (Admin, Zrzur Bot, Messages):
 **Zrzur Bot or Alerts?** Zrzur Bot tells a Zrzur chat (by the bot or a Zrzur webhook) what happens on the whole panel; Alerts watches single servers for
 their people and also reaches email or any address of your own.
 
+Several bots, if one is not enough (Admin, Zrzur Bot, "Another bot"):
+
+- Up to 20 beside the first, for example one for your German community and one for the Arabic one. Each has its own chat server, language, name, colour,
+  commands, limits, cards, messages and log. People connect their account once, and every bot of the panel knows them.
+- "Always answer in this language" makes a bot speak one language to everybody. Without it each person gets their own.
+- "Take over from another bot" copies language, look, commands and actions. Roles and channels come along when both are in the same chat server.
+- Switched off, a bot takes its commands, cards and messages out of the chat. Switched on, they come back.
+
+Commands your way (Admin, Zrzur Bot, Commands). Each bot has its own set:
+
+- Give a command another name and another explanation, in any alphabet Zrzur allows: letters in small, digits, `-` and `_`, up to 32 signs.
+- Say who may use it: roles of the chat server, or single people who connected their account. Say where: only in these channels, or everywhere but in those,
+  and whether it works in the private chat with the bot.
+- A waiting time for each person, up to an hour, and whether an answer may be shown to everybody.
+- Up to 25 commands of your own: a name, a title, a text, a picture and buttons, as in the messages below. For everybody or only for the person who asks,
+  and only in the channels you choose.
+- "Who may do what where" shows channels against commands. Choose roles or a person, and the table shows what they can do and why not. Press a field to open
+  or close a command in that channel.
+
+Messages with buttons (Admin, Zrzur Bot, Channels):
+
+- A title, a text and a picture by its web address, in a channel you choose. You see how it will look while you write.
+- Up to ten buttons: the person's servers, one server, connect the account, help, state of the panel, tickets, a role, an answer you write, or a web address.
+- You choose which roles may press them. A button gives nobody a right: what it opens is asked of the panel for the person who presses, as with a command.
+- A button can also give a role of the chat server, and take it back with the next press. The bot needs the right "Assign Roles" there and a role above that one.
+  Roles that look after others (manage, remove, ban, delete messages and the like) cannot be given by a button.
+
 And a bot of its own for every server, if you allow it (it is allowed at first):
 
 - The owner of a server pastes the token of their own bot on the page Zrzur Bot of that server and invites it to their own chat server.
@@ -54,6 +86,21 @@ And a bot of its own for every server, if you allow it (it is allowed at first):
 - The owner chooses which commands it has, for which roles and channels, and writes cards and messages of this server to channels of that chat server.
 - Everybody still acts with their own rights in the panel. One token works for one server only. "Remove bot" forgets the token.
 - You set how many such bots there may be: 50 at first, at most 200. One process carries them all.
+
+The bot in your words (Admin, Zrzur Bot, Look):
+
+- Every sentence, button and title of the chat can be changed, for each language and each bot. A picture shows it while you write, the parts the bot fills
+  in are there to pick, "Send it to me" shows it in your own private chat, and "Back to the original" undoes it.
+- A colour, ready ones or your own, and one line of your own under every card.
+
+The shop in the chat, with the extension Shop:
+
+- Somebody chooses a product, the time and the game, gives the server a name and sees what it costs, what is in their wallet and your terms. Only the
+  button after that pays. Pressed twice it pays once, and if the price changed meanwhile the new one is shown first.
+- Presents: paid by one person, opened by another with a code. The code is shown only to whoever paid, and only when they ask for it.
+- Buttons for the shop, one product, the wallet and the orders fit into every message with buttons.
+- A role for buyers: whoever has a running server from the shop gets it, and loses it afterwards. The bot takes back only what it gave.
+- Who may see numbers, customers and payments is set in Shop, under People. The bot asks Shop each time.
 
 And for single servers in chosen channels:
 
@@ -78,6 +125,12 @@ Open or copy the invite link, then choose the server.
 
 ![The second step with the invite link and a chat server to use](art/invite.webp)
 
+### Look after several bots
+
+Each has its own chat server and language. The first message with buttons is made right on the first page.
+
+![Three bots, one of them German, with the first message ready to be put into a channel](art/several.webp)
+
 ### Connect your own account
 
 After /link in the chat, the panel shows which Zrzur account asks and wants the number from the chat.
@@ -86,15 +139,19 @@ After /link in the chat, the panel shows which Zrzur account asks and wants the 
 
 ### Choose your notices
 
-A connected account chooses what comes through Zrzur and by e-mail.
+Everybody chooses what comes through Zrzur and by e-mail. Each group opens with a press.
 
-![A connected account with the switches for notifications](art/account.webp)
+![The account page with the groups of notifications and how many are on](art/account.webp)
 
-### Allow commands and set limits
+### Set up the commands
 
-Each command can be limited to roles and channels.
+Switch each one on or off, and see who may use it where.
 
-![The commands with roles and channels, and the allowed actions](art/commands.webp)
+![The list of commands with a switch, who may use each one and in which channels](art/commands.webp)
+
+### See who may do what where
+
+![A table of channels against commands, with a dot for works, not for these people, or not here](art/rights.webp)
 
 ### Let the bot tell what happens
 
@@ -112,9 +169,13 @@ Channel, mention, quiet hours, your own words and a preview.
 
 ![The lower part of a rule with a preview of the message](art/rule-text.webp)
 
-### Keep live cards in channels
+### Write a message with buttons
 
-![Two servers with a live card in a channel](art/cards.webp)
+![A welcome message being written, with its four buttons and a picture of it beside](art/buttons.webp)
+
+### Keep messages and live cards in channels
+
+![Two messages with buttons and two servers with a live card](art/cards.webp)
 
 ### Add a card
 
@@ -122,13 +183,17 @@ Channel, mention, quiet hours, your own words and a preview.
 
 ### Change how the bot looks
 
-![Name, language and colour of the cards](art/look.webp)
+![Name, language, colour of the cards and the line under them, with a card beside](art/look.webp)
+
+### Give it your own words
+
+![One sentence of the bot being changed, with a picture of the message beside](art/words.webp)
 
 ### See the log
 
 Commands from the chat and messages, with the reason when one failed.
 
-![The log with sent messages and one that failed](art/log.webp)
+![The log with commands and messages, sent and failed](art/log.webp)
 
 ### Give one server its own bot
 
@@ -162,10 +227,15 @@ Admin, Zrzur Bot. Two steps:
 
 The bot then listens over its own connection to Zrzur: one long-running `php artisan zrzurbot:listen`, started by the panel's scheduler only when a token
 is set, and started again within a minute if it ends. Zrzur waits three seconds for a first answer. This process gives it by itself, without asking
-the database, so a busy panel does not make it late. "Send test message" shows that it works.
+the database, so a busy panel does not make it late. While it runs it also does what is due each minute (cards, messages, watching servers), in a short side process, so the scheduler starts nothing else for that. "Send test message" shows that it works.
+
+It tells itself apart from the web through two small files in the panel's `storage/framework`. Where the web and the scheduler do not share that folder, or it cannot be written, both go by the cache instead: a change on the page then takes up to a minute to reach the bot.
 
 If you would rather have Zrzur send to your panel over https: under the menu of the page, make the signing secret in the portal (your bot, tab Bot,
 HTTP interactions), paste it, and give Zrzur the address shown. Then the first answer depends on how busy the web server of your panel is; on a panel under load it can come too late. Zrzur asks for your password or second factor there, so only you can do that.
+
+After these two steps the page shows what is left: something to sell, if you have Shop, and a first message with buttons, which you put into a channel right
+there. Later the same page shows what needs attention, what was sold and what the bot did last.
 
 Under Messages you decide whether servers may have a bot of their own, and how many. If you saved the allowed actions before version 1.2, the new ones
 (bring back, players, rules) stay off until you tick them.
@@ -194,7 +264,7 @@ network, allow it once on the machine of the panel. The switch is deliberately n
 - People connect themselves. `/link` gives a private link that works once, for ten minutes, and a number. The person signs in to the panel, sees
   which chat account asks, and enters the number. Nobody is connected by typing an ID or an e-mail address, or with an API key. The code in the link stands behind a `#`, so no server
   log ever holds it, and it leaves the address bar at once.
-- Everybody can disconnect in the chat (`/unlink`) and under Account, Zrzur. Administrators can disconnect anybody.
+- Everybody can disconnect in the chat (`/unlink`) and under Account, Notifications. Administrators can disconnect anybody.
 - What happens through the chat stands in the panel's activity under the person's name, with "By Zrzur".
 
 | In the chat | Right in the panel |
@@ -216,8 +286,8 @@ you need. A card in a channel shows state, load and players to everybody who can
 
 ## Security
 
-- A request counts only with the right signature (HMAC-SHA256 over time and content), at most five minutes old, and once. That is checked before
-  anything else is read.
+- A request counts only with the right signature (HMAC-SHA256 over time and content), at most five minutes old, and once. The signature is checked before
+  anything else is read. Which requests were here is kept in the database, so installing an extension, which empties the panel's cache, changes nothing.
 - Token and signing secret are stored encrypted and never shown again. A token is only sent to the address it was entered with.
 - Names, console lines and commands cannot mention anybody or carry formatting into the chat, and long output is cut to the newest lines.
 - Each person has at most 30 uses a minute, 10 of them changing something.
@@ -228,6 +298,7 @@ To the API of Zrzur (`api.zrzur.com`, or your own), sent by the panel's PHP and 
 
 - the names and explanations of the commands,
 - what people ask for in the chat: names, state, load, addresses, console lines, players, names of schedules and backups,
+- with Shop: products, prices, credit, orders and codes, in private answers to the person they belong to or to your team,
 - the cards and messages you switched on.
 
 For players the panel asks the game server itself, at the address of its node, which only administrators can set. Link-local addresses, where
@@ -235,7 +306,14 @@ clouds keep their keys, are refused, and only the number and the names of player
 
 ## Limits
 
-- One bot of the panel with one chat server, and one bot with one chat server for each game server.
+- Each bot of the panel works in one chat server, and so does the own bot of a game server.
+- The shop in the chat belongs to the bots of the panel, not to the own bot of a game server. Prices, rights and payments are the matter of Shop:
+  the price stands in the message before anything is paid, and payments with a card happen on the page of the payment service, never in the chat.
+- The bot does not pause servers for the team and makes no private rooms for buyers.
+- A list in the chat shows at most 25 products, prices, games or orders. The rest is in the panel.
+- While Shop is switched off its commands and buttons leave the chat, and come back with it. The role for buyers stays as it is meanwhile; when Shop is removed, it is taken back.
+- The role for buyers follows an order within a few minutes, and after renewing a paused server within an hour.
+- A command of your own answers with text, a picture and buttons. It runs no program and no console line by itself.
 - Whoever has the token of a server's own bot can write messages with buttons in its name. A press still does only what the person who presses may do, on
   that one server. Give the right "Give this server a bot of its own" only to people you trust.
 - What Zrzur allows (27.0.2): 50 calls a second for each bot, 100 connections for each bot. After 10,000 refused calls from one address within ten minutes it
@@ -258,7 +336,8 @@ it there.
 
 `byp off zrzurbot` takes the commands and cards out of the chat too, because nobody would answer them. Everything stored stays, and `byp on` brings
 all of it back within a minute. An extension that is off cannot clean up after itself: if you want to remove it then, switch it on again first.
-Otherwise its tables (`zrzurbot_*`) stay in the database. They hold no token and no secret.
+Otherwise its tables (`zrzurbot_*`) stay in the database, with the tokens of further bots and webhook addresses still encrypted in them.
+`byp undo zrzurbot`, `byp on zrzurbot` and `byp remove zrzurbot`, one after the other, clear them afterwards too.
 
 ## Build it yourself
 

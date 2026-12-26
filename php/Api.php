@@ -6,6 +6,7 @@ namespace ZrzurBot;
 
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Throwable;
 
 /** The part of Zrzur's REST API the bot needs. */
@@ -40,6 +41,12 @@ final class Api
     public function followup(string $interaction, #[\SensitiveParameter] string $key, array $message): void
     {
         $this->call('POST', '/interactions/'.rawurlencode($interaction).'/'.rawurlencode($key).'/followups', $message, token: false);
+    }
+
+    /** Takes the first answer away again. */
+    public function drop(string $interaction, #[\SensitiveParameter] string $key): void
+    {
+        $this->call('DELETE', '/interactions/'.rawurlencode($interaction).'/'.rawurlencode($key).'/original', token: false);
     }
 
     /** Zrzur tells anybody about a public bot, and nobody but the owner about another. */
@@ -138,6 +145,12 @@ final class Api
         return $this->call('GET', "/servers/$server/members/$user");
     }
 
+    /** @param list<string> $roles all roles this person wears from now on */
+    public function wears(string $server, string $user, array $roles): void
+    {
+        $this->call('PATCH', "/servers/$server/members/$user", ['roles' => $roles]);
+    }
+
     /** @param array<string, mixed> $message */
     public function edit(string $channel, string $id, array $message): void
     {
@@ -148,6 +161,30 @@ final class Api
     public function delete(string $channel, string $id): void
     {
         $this->call('DELETE', "/channels/$channel/messages/$id");
+    }
+
+    /** Takes a message out as well as it can. Zrzur slows many in one channel down, so it waits its turn as long as there is time. */
+    public function gone(string $channel, string $id, float $until = 0.0): void
+    {
+        $until = $until ?: microtime(true) + 3;
+        while (true) {
+            try {
+                $this->delete($channel, $id);
+
+                return;
+            } catch (ApiProblem $problem) {
+                $wait = max(100, $problem->wait) / 1000;
+                if ($problem->status !== 429 || microtime(true) + $wait > $until) {
+                    return;
+                }
+                usleep((int) ($wait * 1_000_000));
+            } catch (RuntimeException $trouble) {
+                // What led to it goes on: the rest is still taken out, and the page answers. Why one stayed can be read in the log.
+                Log::notice('Zrzur Bot: a message stays in its channel', ['why' => $trouble->getMessage()]);
+
+                return;
+            }
+        }
     }
 
     /**

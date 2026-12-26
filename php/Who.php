@@ -56,6 +56,22 @@ final class Who
         return is_array($found) && Bot::isId($found['id'] ?? null) && $found['id'] !== $zrzur;
     }
 
+    /** Whether they proved, by signing in here with it, that this account of Zrzur is theirs. Asked anew every time. */
+    public static function signsInAs(User $user, string $zrzur): bool
+    {
+        $found = self::signin('of', $user);
+
+        return is_array($found) && Bot::isId($found['id'] ?? null) && hash_equals($found['id'], $zrzur);
+    }
+
+    /** What the sign-in with Zrzur is called on this panel; null when there is none, or Sign-in is too old to say. */
+    public static function signinWay(): ?string
+    {
+        $way = self::signin('way');
+
+        return is_array($way) && is_string($way['label'] ?? null) && $way['label'] !== '' ? Text::label($way['label'], 40) : null;
+    }
+
     public static function left(User $user): bool
     {
         return Prefs::query()->whereKey($user->id)->whereNotNull('left_at')->exists();
@@ -66,14 +82,14 @@ final class Who
         return (new Link(['user_id' => $user->id, 'zrzur_id' => $zrzur, 'name' => $name === '' ? $user->username : $name]))->setRelation('user', $user);
     }
 
-    private static function signin(string $method, mixed $argument): mixed
+    private static function signin(string $method, mixed ...$argument): mixed
     {
         try {
             // The tests bind their own stand-in.
             $class = app()->bound('zrzurbot.signin') ? app('zrzurbot.signin')
                 : (app(ExtensionRepository::class)->enabled()->has('signin') && class_exists(\Signin\Zrzur::class) ? \Signin\Zrzur::class : null);
 
-            return $class === null ? null : $class::$method($argument);
+            return $class === null || ! method_exists($class, $method) ? null : $class::$method(...$argument);
         } catch (Throwable $trouble) {
             report($trouble);
 

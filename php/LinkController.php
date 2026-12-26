@@ -44,28 +44,32 @@ final class LinkController
     /** Whose link this is, before the person agrees. */
     public function look(Request $request): JsonResponse
     {
-        $this->person($request);
+        $user = $this->person($request);
         $request->validate(['code' => ['required', 'string', 'max:100']]);
         $kept = Codes::look($request->string('code')->toString()) ?? throw Problem::of(404, 'over');
 
-        return new JsonResponse(['name' => $kept['name'], 'id' => $kept['zrzur']]);
+        return new JsonResponse(['name' => $kept['name'], 'id' => $kept['zrzur'], 'known' => $known = Who::signsInAs($user, $kept['zrzur']), 'signin' => $known ? null : Who::signinWay()]);
     }
 
     public function link(Request $request): JsonResponse
     {
         $user = $this->person($request);
-        $request->validate(['code' => ['required', 'string', 'max:100'], 'number' => ['required', 'string', 'regex:/^\d{6}$/D']]);
+        $request->validate(['code' => ['required', 'string', 'max:100'], 'number' => ['nullable', 'string', 'regex:/^\d{6}$/D']]);
         $code = $request->string('code')->toString();
-        if (Codes::look($code) === null) {
-            throw Problem::of(404, 'over');
-        }
+        $asked = Codes::look($code) ?? throw Problem::of(404, 'over');
         if (Link::query()->where('user_id', $user->id)->exists()) {
             throw Problem::of(409, 'yours');
         }
-        if (Who::signsInAsAnother($user, Codes::look($code)['zrzur'] ?? '')) {
+        if (Who::signsInAsAnother($user, $asked['zrzur'])) {
             throw Problem::of(409, 'other');
         }
-        $kept = Codes::take($code, $request->string('number')->toString()) ?? throw Problem::of(422, Codes::look($code) === null ? 'over' : 'number');
+        // Signing in with this very account proves more than the number does. Everybody else needs the number.
+        $known = Who::signsInAs($user, $asked['zrzur']);
+        if (! $known && $request->string('number')->toString() === '') {
+            throw Problem::of(422, 'number');
+        }
+        $kept = ($known ? Codes::known($code) : Codes::take($code, $request->string('number')->toString()))
+            ?? throw Problem::of(422, Codes::look($code) === null ? 'over' : 'number');
         try {
             $link = Link::query()->create(['user_id' => $user->id, 'zrzur_id' => $kept['zrzur'], 'name' => $kept['name']]);
         } catch (UniqueConstraintViolationException) {

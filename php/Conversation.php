@@ -41,9 +41,9 @@ final class Conversation
     private readonly string $zrzur;
 
     /** @param array<mixed> $asked the interaction as it came, with a signature that was right */
-    public function __construct(private readonly array $asked)
+    public function __construct(private array $asked)
     {
-        $this->language = Bot::language(is_string($asked['locale'] ?? null) ? $asked['locale'] : null);
+        $this->language = Bot::fixed() ? Bot::ownLanguage() : Bot::language(is_string($asked['locale'] ?? null) ? $asked['locale'] : null);
         $this->cards = new Cards($this->language);
         $this->zrzur = is_string($asked['user']['_id'] ?? null) ? $asked['user']['_id'] : '';
     }
@@ -52,6 +52,11 @@ final class Conversation
     public function answer(): array|Later
     {
         $type = $this->asked['type'] ?? null;
+        // Everything below knows the commands by their first names.
+        $first = array_search($this->asked['command']['name'] ?? null, Access::names(), true);
+        if ($first !== false) {
+            $this->asked['command']['name'] = $first;
+        }
         if ($type === 'Autocomplete') {
             return ['type' => 'AutocompleteResult', 'choices' => $this->choices()];
         }
@@ -59,7 +64,7 @@ final class Conversation
         $pressed = (string) ($this->asked['component']['custom_id'] ?? '');
         $private = $this->inPrivate();
         // The bot of one server has no private chat: its server is where it was invited to.
-        if (! Bot::isId($this->zrzur) || ($private ? Bot::$own !== null : ($this->asked['server_id'] ?? null) !== Bot::text('server_id'))) {
+        if (! Bot::isId($this->zrzur) || ($private ? Bot::single() : ($this->asked['server_id'] ?? null) !== Bot::text('server_id'))) {
             throw new Refused('elsewhere');
         }
         if (Bot::$own?->runs() === false) {
@@ -72,7 +77,7 @@ final class Conversation
         try {
             if ($private) {
                 // One language in the private chat: the panel account's, as the menu and the notices have it, not the app's.
-                if (($person = People::linked($this->zrzur)?->user) !== null) {
+                if (! Bot::fixed() && ($person = People::linked($this->zrzur)?->user) !== null) {
                     $this->language = Bot::language($person->language);
                     $this->cards = new Cards($this->language);
                 }
@@ -88,9 +93,19 @@ final class Conversation
                 };
             }
             // Buttons of another extension stand under tickets, and those are the panel's bot's alone.
-            $theirs = Bot::$own === null && (str_starts_with($pressed, 'h:support:') || str_starts_with((string) ($this->asked['modal']['custom_id'] ?? ''), 'ht:support:'));
+            $theirs = ! Bot::single() && (str_starts_with($pressed, 'h:support:') || str_starts_with((string) ($this->asked['modal']['custom_id'] ?? ''), 'ht:support:'));
             if ($theirs) {
                 $this->here('tickets');
+            }
+            if ($type === 'Component' && str_starts_with($pressed, 'f:')) {
+                $said = $this->noteButton($pressed);
+                if ($said instanceof Later) {
+                    return $said;
+                }
+                if ($said !== null) {
+                    return $this->private(Cards::message($said));
+                }
+                $type = $this->asked['type'];
             }
             $answer = $theirs ? $this->hand() : match ($type) {
                 'Command' => $this->command(),
@@ -105,6 +120,41 @@ final class Conversation
         $this->noteDown();
 
         return $answer;
+    }
+
+    /**
+     * A button under a message the administrator wrote. It either says something, or becomes what a command or another button would have been, with
+     * all the same limits: a message gives nobody a right.
+     */
+    private function noteButton(string $id): string|Later|null
+    {
+        [, $note, $at] = explode(':', $id) + [1 => '', 2 => ''];
+        $found = ctype_digit($note) ? Note::mine()->find((int) $note) : null;
+        $button = ctype_digit($at) ? $found?->buttons[(int) $at] ?? null : null;
+        if ($found === null || $button === null || ($found->command === null && $found->channel_id !== ($this->asked['channel_id'] ?? null))) {
+            throw new Refused('unknown');
+        }
+        if ($found->command !== null) {
+            $this->allowed($found->rule());
+        } elseif ($found->roles !== [] && array_intersect($found->roles, (array) ($this->asked['member']['roles'] ?? [])) === []) {
+            throw new Refused('not_your_role');
+        }
+        if ($button['kind'] === 'text') {
+            return $button['value'];
+        }
+        if ($button['kind'] === 'role') {
+            return $this->later(function () use ($button): array {
+                [$wears, $name] = Roles::turn($this->zrzur, $button['value']);
+
+                return Cards::message($this->cards->say($wears ? 'role_on' : 'role_off', ['name' => $name]));
+            });
+        }
+        $as = match ($button['kind']) {
+            'servers' => 'l:1', 'server' => "c:{$button['value']}", 'shop' => 'bs', 'wallet' => 'bw', 'orders' => 'bo', 'product' => "bs:p:{$button['value']}", 'link' => 'li', 'status' => 'q', 'tickets' => 't', 'help' => '', default => throw new Refused('unknown'),
+        };
+        $this->asked = $as === '' ? ['type' => 'Command', 'command' => ['name' => 'help', 'options' => []], 'component' => null] + $this->asked : ['component' => ['custom_id' => $as, 'values' => []]] + $this->asked;
+
+        return null;
     }
 
     private function inPrivate(): bool
@@ -222,7 +272,7 @@ final class Conversation
     /** The command behind a click, for the limits of commands and for the log. */
     private const array CLICKS = ['l' => 'servers', 'open' => 'server', 'c' => 'server', 'g' => 'server', 'a' => 'server', 'y' => 'server', 'o' => 'console', 'm' => 'console', 'p' => 'players', 'b' => 'backup', 's' => 'schedule', 'sr' => 'schedule', 'sy' => 'schedule', 'z' => 'menu',
         'n' => 'server', 'st' => 'schedule', 'k' => 'backup', 'kb' => 'backup', 'kr' => 'backup', 'kx' => 'backup', 'w' => 'players', 'wd' => 'players', 'wy' => 'players', 'wm' => 'players', 'wf' => 'players',
-        'e' => 'server', 'er' => 'server', 'v' => 'server', 't' => 'tickets', 'tk' => 'tickets', 'tc' => 'tickets', 'q' => 'status', 'li' => 'link', 'h' => 'tickets', 'ht' => 'tickets', 'mf' => 'console'];
+        'e' => 'server', 'er' => 'server', 'v' => 'server', 't' => 'tickets', 'tk' => 'tickets', 'tc' => 'tickets', 'q' => 'status', 'li' => 'link', 'h' => 'tickets', 'ht' => 'tickets', 'mf' => 'console'] + Shopping::CLICKS;
 
     /** Where the menu of a server's card leads, and the command whose limits hold there. */
     private const array PLACES = ['console' => 'console', 'players' => 'players', 'backups' => 'backup', 'schedules' => 'schedule', 'rules' => 'server', 'game' => 'server'];
@@ -283,7 +333,17 @@ final class Conversation
         if ($name === 'unlink') {
             return $this->unlink();
         }
+        $own = Bot::single() || in_array($name, Bot::COMMANDS, true) ? null : Note::commands()->where('command', (string) $name)->first();
+        if ($own !== null) {
+            $this->allowed($own->rule());
+
+            return ['type' => 'Message', 'data' => $own->message() + ($own->public ? [] : ['ephemeral' => true])];
+        }
         $this->here((string) $name);
+        $wait = in_array($name, Bot::COMMANDS, true) ? Bot::commandRule($name)['wait'] : 0;
+        if ($wait > 0 && ! RateLimiter::attempt($key = 'zrzurbot:wait:'.(Bot::$own->id ?? 0).":$name:$this->zrzur", 1, static fn () => true, $wait)) {
+            throw new Refused('wait', ['seconds' => max(1, RateLimiter::availableIn($key))]);
+        }
         if ($name === 'link') {
             return $this->link();
         }
@@ -292,12 +352,17 @@ final class Conversation
         }
         $link = $this->who();
         $user = $link->user;
-        $show = $this->option('show') === true;
+        $show = $this->option('show') === true && (! in_array($name, Bot::COMMANDS, true) || Bot::commandRule($name)['share']);
         if ($name === 'servers') {
             return $this->servers($user, 1, $show);
         }
-        if (Bot::$own !== null && in_array($name, ['status', 'tickets'], true)) {
+        if (Bot::single() && in_array($name, ['status', 'tickets', ...Shopping::COMMANDS], true)) {
             throw new Refused('unknown');
+        }
+        if (in_array($name, Shopping::COMMANDS, true)) {
+            $asked = $name === 'customer' ? (string) $this->option('person') : '';
+
+            return $this->later(fn (): array => $this->shopping($user)->open($name, $asked === '' ? null : People::linked($asked)?->user));
         }
         if ($name === 'status') {
             return $this->status($user);
@@ -305,7 +370,7 @@ final class Conversation
         if ($name === 'tickets') {
             return $this->tickets($user);
         }
-        $server = $this->server($user, Bot::$own === null ? (string) $this->option('server') : (string) Bot::$own->server?->uuidShort);
+        $server = $this->server($user, ! Bot::single() ? (string) $this->option('server') : (string) Bot::$own->server?->uuidShort);
 
         return match ($name) {
             'server' => $show ? $this->later(fn (): array => $this->cards->shared($server, Reading::of($server), Bot::showsAddress()), false) : $this->card($link, $server),
@@ -341,6 +406,17 @@ final class Conversation
         }
         if ($parts[0] === 'q') {
             return $this->status($user);
+        }
+        if (isset(Shopping::CLICKS[$parts[0]])) {
+            if (Bot::single()) {
+                throw new Refused('unknown');
+            }
+            if (Shopping::form($id)) {
+                return $this->shopping($user)->ask($id, $chosen);
+            }
+            $this->often();
+
+            return $this->later(fn (): array => $this->shopping($user)->press($id, $chosen));
         }
         if (in_array($parts[0], ['t', 'tk', 'tc'], true)) {
             return $this->tickets($user, $parts[0] === 'tk' ? $chosen : (string) ($parts[1] ?? ''));
@@ -396,6 +472,19 @@ final class Conversation
         $parts = explode(':', (string) ($this->asked['modal']['custom_id'] ?? ''));
         $this->here(self::CLICKS[$parts[0]] ?? '');
         $link = $this->who();
+        if (isset(Shopping::CLICKS[$parts[0]]) && ! Bot::single()) {
+            $said = [];
+            foreach ((array) ($this->asked['modal']['fields'] ?? []) as $field) {
+                if (is_array($field) && is_string($field['custom_id'] ?? null)) {
+                    $said[$field['custom_id']] = $this->text($field['value'] ?? null);
+                }
+            }
+            $this->often();
+            $id = (string) $this->asked['modal']['custom_id'];
+
+            // The number of this press: sent twice by a cut connection, it still counts once.
+            return $this->later(fn (): array => $this->shopping($link->user)->sent($id, $said, (string) ($this->asked['_id'] ?? throw new Refused('unknown'))));
+        }
         if (! in_array($parts[0], ['mf', 'wf'], true)) {
             throw new Refused('unknown');
         }
@@ -437,7 +526,7 @@ final class Conversation
                 ->map(fn (Server $server): array => ['name' => Text::label($server->name, 80)." ($server->uuidShort)", 'value' => $server->uuidShort])->values()->all();
         }
         if ($focused === 'schedule') {
-            $server = People::server($user, Bot::$own === null ? (string) $this->option('server') : (string) Bot::$own->server?->uuidShort);
+            $server = People::server($user, ! Bot::single() ? (string) $this->option('server') : (string) Bot::$own->server?->uuidShort);
             if ($server === null || ! People::may($user, $server, 'schedule')) {
                 return [];
             }
@@ -481,9 +570,9 @@ final class Conversation
             $servers = People::servers($user)->limit(25)->get();
             $any = static fn (string ...$actions): bool => $servers->contains(static fn (Server $server): bool => array_any($actions, static fn (string $action): bool => People::may($user, $server, $action)));
             $can = [
-                'servers' => Bot::$own === null && $servers->isNotEmpty(), 'server' => $servers->isNotEmpty(), 'console' => $any('console', 'command'), 'players' => $any('players'),
-                'backup' => $any('backups', 'backup'), 'schedule' => $any('schedule'), 'status' => Bot::$own === null && $user->root_admin, 'tickets' => Bot::$own === null && Tickets::there(),
-            ];
+                'servers' => ! Bot::single() && $servers->isNotEmpty(), 'server' => $servers->isNotEmpty(), 'console' => $any('console', 'command'), 'players' => $any('players'),
+                'backup' => $any('backups', 'backup'), 'schedule' => $any('schedule'), 'status' => ! Bot::single() && $user->root_admin, 'tickets' => ! Bot::single() && Tickets::there(),
+            ] + (Bot::single() ? [] : Shopping::commands($user));
             $lines = [];
             foreach (array_keys(array_filter($can)) as $command) {
                 try {
@@ -491,12 +580,18 @@ final class Conversation
                 } catch (Refused) {
                     continue;
                 }
-                $lines[] = "**/$command**  ".$this->cards->say("c_$command");
+                $rule = Bot::commandRule($command);
+                $lines[] = '**/'.($rule['name'] ?: $command).'**  '.($rule['about'] !== '' ? Text::quiet($rule['about']) : $this->cards->say("c_$command"));
+            }
+            foreach (Bot::single() ? [] : Note::commands()->orderBy('id')->get() as $note) {
+                if (Access::no($note->rule(), (array) ($this->asked['member']['roles'] ?? []), $this->zrzur, $this->inPrivate() ? null : (string) ($this->asked['channel_id'] ?? '')) === null) {
+                    $lines[] = "**/$note->command**  ".Text::quiet($note->about ?: Text::label($note->title ?: (string) $note->text, 100));
+                }
             }
             $lines[] = '**/unlink**  '.$this->cards->say('c_unlink');
-            $buttons = $servers->isEmpty() ? [] : [Bot::$own === null ? $this->cards->button('l:1', 'your_servers', 'Primary') : $this->cards->button("c:{$servers[0]->uuidShort}", 'manage', 'Primary')];
+            $buttons = $servers->isEmpty() ? [] : [! Bot::single() ? $this->cards->button('l:1', 'your_servers', 'Primary') : $this->cards->button("c:{$servers[0]->uuidShort}", 'manage', 'Primary')];
 
-            return Cards::message($servers->isEmpty() ? $this->cards->say(Bot::$own === null ? 'no_servers' : 'not_yours') : '', Cards::rows([...$buttons, $this->cards->go(Bot::link('/'), 'open_panel')]),
+            return Cards::message($servers->isEmpty() ? $this->cards->say(! Bot::single() ? 'no_servers' : 'not_yours') : '', Cards::rows([...$buttons, $this->cards->go(Bot::link('/'), 'open_panel')]),
                 [Cards::page($this->cards->say('help_title', ['name' => Text::title($user->username)]), implode("\n", $lines), $this->cards->say('help_foot'))]);
         });
     }
@@ -504,7 +599,7 @@ final class Conversation
     /** The whole panel, for administrators. */
     private function status(User $user): Later
     {
-        if (Bot::$own !== null) {
+        if (Bot::single()) {
             throw new Refused('unknown');
         }
         if (! $user->root_admin) {
@@ -514,9 +609,22 @@ final class Conversation
         return $this->later(fn (): array => Health::card($this->cards));
     }
 
+    private function shopping(User $user): Shopping
+    {
+        return new Shopping($this->cards, $user, $this->zrzur, $this->language);
+    }
+
+    /** Nobody asks the shop without end. */
+    private function often(): void
+    {
+        if (! RateLimiter::attempt("zrzurbot:shop:$this->zrzur", 40, static fn () => true)) {
+            throw new Refused('slow');
+        }
+    }
+
     private function tickets(User $user, string $which = ''): Later
     {
-        if (Bot::$own !== null || ($which !== '' && ! \Illuminate\Support\Str::isUuid($which))) {
+        if (Bot::single() || ($which !== '' && ! \Illuminate\Support\Str::isUuid($which))) {
             throw new Refused('unknown');
         }
 
@@ -526,7 +634,7 @@ final class Conversation
     /** One of this person's servers, asked anew. */
     private function server(User $user, string $which): Server
     {
-        return $this->about = People::server($user, $which) ?? throw new Refused(Bot::$own === null ? 'no_server' : 'not_yours');
+        return $this->about = People::server($user, $which) ?? throw new Refused(! Bot::single() ? 'no_server' : 'not_yours');
     }
 
     /**
@@ -911,29 +1019,19 @@ final class Conversation
     /** The limits the owner of the panel set for the chat: channels and roles. */
     private function here(string $command = ''): void
     {
+        $this->allowed(in_array($command, Bot::COMMANDS, true) ? Bot::commandRule($command) : null);
+    }
+
+    /** @param array<string, mixed>|null $rule */
+    private function allowed(?array $rule): void
+    {
         // The private chat has no channel to limit. A limit to roles still counts: the roles are asked of the chat server.
         $private = $this->inPrivate();
-        $needs = Bot::many('roles') !== [] || (in_array($command, Bot::COMMANDS, true) && Bot::commandRule($command)['roles'] !== []);
-        $roles = $private ? ($needs ? $this->rolesThere() : []) : (array) ($this->asked['member']['roles'] ?? []);
-        if (in_array($command, Bot::COMMANDS, true)) {
-            $rule = Bot::commandRule($command);
-            if (! $rule['on']) {
-                throw new Refused('off');
-            }
-            if (! $private && $rule['channels'] !== [] && ! in_array($this->asked['channel_id'] ?? null, $rule['channels'], true)) {
-                throw new Refused('not_here');
-            }
-            if ($rule['roles'] !== [] && array_intersect($rule['roles'], $roles) === []) {
-                throw new Refused('not_your_role');
-            }
-        }
-        $channels = Bot::many('channels');
-        if (! $private && $channels !== [] && ! in_array($this->asked['channel_id'] ?? null, $channels, true)) {
-            throw new Refused('not_here');
-        }
-        $allowed = Bot::many('roles');
-        if ($allowed !== [] && array_intersect($allowed, $roles) === []) {
-            throw new Refused('not_your_role');
+        $needs = Bot::many('roles') !== [] || ($rule['roles'] ?? []) !== [];
+        $roles = $private ? ($needs ? $this->rolesThere() : []) : array_values(array_filter((array) ($this->asked['member']['roles'] ?? []), is_string(...)));
+        $no = Access::no($rule, $roles, $this->zrzur, $private ? null : (string) ($this->asked['channel_id'] ?? ''));
+        if ($no !== null) {
+            throw new Refused($no);
         }
     }
 

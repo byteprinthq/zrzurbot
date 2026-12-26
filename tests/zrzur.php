@@ -135,7 +135,16 @@ header('Content-Type: application/json');
         $asked['message'] = $body + ['followup' => true];
         $asked['steps'][] = $body;
 
-        return [200, ['id' => '01F0LL0W000000000000000000', 'ephemeral' => true]];
+        return [200, ['id' => '01F0LL0W000000000000000000', 'ephemeral' => $body['ephemeral'] ?? false]];
+    }
+    if (preg_match('~^/interactions/(\w+)/(\w+)/original$~', $path, $m) && $method === 'DELETE') {
+        $asked = &$all['interactions'][$m[1]];
+        if (($asked['token'] ?? null) !== $m[2] || $asked['status'] === 'Pending') {
+            return $no(404, 'UnknownMessage');
+        }
+        $asked['dropped'] = true;
+
+        return [204, null];
     }
     if (preg_match('~^/interactions/(\w+)/(\w+)/original$~', $path, $m) && $method === 'PATCH') {
         $asked = &$all['interactions'][$m[1]];
@@ -179,6 +188,20 @@ header('Content-Type: application/json');
     if (preg_match('~^/channels/(\w+)$~', $path, $m) && $method === 'GET') {
         return [200, ['_id' => $m[1], 'channel_type' => str_starts_with($m[1], '01R00M') ? 'TextChannel' : 'DirectMessage']];
     }
+    if (preg_match('~^/servers/(\w+)/members/(\w+)$~', $path, $m) && $method === 'PATCH') {
+        if ($m[1] !== $here['server']['_id'] || ! ($here['assign'] ?? false)) {
+            return $no(403, 'MissingPermission');
+        }
+        // As member_edit.rs has it: the role of a bot is never given by hand, and all roles must be there.
+        foreach (array_diff($body['roles'], $all['member_roles'][$m[2]] ?? []) as $new) {
+            if (! isset($here['server']['roles'][$new]) || isset($here['server']['roles'][$new]['owner'])) {
+                return $no(400, 'InvalidRole');
+            }
+        }
+        $all['member_roles'][$m[2]] = $body['roles'];
+
+        return [200, ['_id' => ['server' => $m[1], 'user' => $m[2]], 'roles' => $body['roles']]];
+    }
     if (preg_match('~^/servers/(\w+)/members/(\w+)$~', $path, $m)) {
         return [200, ['_id' => ['server' => $m[1], 'user' => $m[2]], 'roles' => $all['member_roles'][$m[2]] ?? []]];
     }
@@ -189,6 +212,12 @@ header('Content-Type: application/json');
         if ($m[1] !== $here['me']['_id'] || $m[2] !== $here['server']['_id'] || ($here['out'] ?? false)) {
             return $no(403, 'ApplicationNotInstalled');
         }
+        // Read as a list of names there, so an empty list is no such thing.
+        if (str_contains((string) file_get_contents('php://input'), '_localizations":[]')) {
+            $all['wrong'][] = 'localizations as a list';
+
+            return $no(422, 'InvalidJson');
+        }
         try {
             check_commands($body);
         } catch (DomainException $why) {
@@ -197,6 +226,8 @@ header('Content-Type: application/json');
             return $no(400, 'FailedValidation', $why->getMessage());
         }
         $here['commands'] = $body;
+        // When each bot had how many commands, so that a wrong end can be explained.
+        $all['puts'] = [...array_slice($all['puts'] ?? [], -40), [microtime(true), $m[1], count($body)]];
 
         return [200, $body];
     }
@@ -219,6 +250,10 @@ header('Content-Type: application/json');
             return $no(404, 'NotFound');
         }
         if ($method === 'DELETE') {
+            // One whose answer the panel does not take: too large.
+            if (in_array($id, $all['huge'] ?? [], true)) {
+                return [200, ['much' => str_repeat('x', 5_000_000)]];
+            }
             unset($all['messages'][$id]);
 
             return [204, null];
@@ -245,5 +280,9 @@ header('Content-Type: application/json');
 
     return $no(404, 'NotFound');
 });
+// listen.php: the first answer is taken, and the word about it comes too late for the one who said it.
+if ($status === 204 && str_ends_with($path, '/callback') && is_file(__DIR__.'/lost')) {
+    sleep(5);
+}
 http_response_code($status);
 echo $answer === null ? '' : json_encode($answer);

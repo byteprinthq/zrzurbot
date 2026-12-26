@@ -104,8 +104,7 @@ final class Send
     {
         $message = ['content' => $content];
         if ($rule->channel_id !== null) {
-            $own = $rule->own_id === null ? null : Own::query()->with('server')->find($rule->own_id) ?? throw new Unusable('This bot is gone.');
-            Own::as($own, static fn () => Api::bot()->send($rule->channel_id, $message, $once));
+            Own::as($rule->bot(), static fn () => Api::bot()->send($rule->channel_id, $message, $once));
 
             return;
         }
@@ -117,7 +116,7 @@ final class Send
     {
         $user = $rule->user_id === null || $rule->server_id === null ? null : \Pterodactyl\Models\User::query()->find($rule->user_id);
 
-        return $user === null ? Bot::ownLanguage() : Bot::language($user->language);
+        return $user === null ? Own::as($rule->bot(), Bot::ownLanguage(...)) : Bot::language($user->language);
     }
 
     /** @param Collection<int, Entry> $group */

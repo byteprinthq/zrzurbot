@@ -11,6 +11,7 @@ export default function Notify({ none }: { readonly none: boolean }) {
     const client = useQueryClient();
     const { busy, work } = useWork();
     const [link, setLink] = useState('');
+    const [open, setOpen] = useState<string | null>(null);
     const [changed, setChanged] = useState<Record<string, { zrzur: boolean; mail: boolean }>>({});
     const { data, error, isFetching, refetch } = useQuery({ queryKey: ['zbot', 'notify'], queryFn: getNotify, refetchInterval: (query) => query.state.data && !query.state.data.connected ? 3000 : false, refetchIntervalInBackground: true });
     if (!ready) return null;
@@ -73,24 +74,37 @@ export default function Notify({ none }: { readonly none: boolean }) {
                         </div>
                     )}
                     {!data.connected && data.why_no_open && <p className='zbot:text-sm zbot-quiet'>{t(`no_open_${data.why_no_open}`)}</p>}
-                    {data.groups.map((group) => (
-                        <fieldset key={group.group} className='zbot:grid zbot:min-w-0'>
-                            <legend className='zbot:mb-1 zbot:text-sm zbot:font-semibold'>{t(`group_of_${group.group}`)}</legend>
-                            {group.kinds.map((kind) => (
-                                <div key={kind.id} className='zbot-kind zbot:flex zbot:min-h-10 zbot:flex-wrap zbot:items-center zbot:justify-between zbot:gap-x-4 zbot:border-t zbot:border-border zbot:py-2'>
-                                    <span className='zbot:min-w-0 zbot:flex-[1_1_12rem] zbot:text-sm zbot:wrap-anywhere'>{kind.name}</span>
-                                    <span className='zbot:grid zbot:grid-cols-[6rem_6rem] zbot:gap-2'>
-                                        {(['zrzur', ...(kind.has_mail ? ['mail'] as const : [])] as const).map((way) => (
-                                            <label key={way} className='zbot:flex zbot:min-h-10 zbot:items-center zbot:gap-2 zbot:text-sm'>
-                                                <Checkbox disabled={!data.connected} checked={value(kind)[way]} onChange={(on) => setChanged((now) => ({ ...now, [kind.id]: { ...value(kind), ...now[kind.id], [way]: on } }))} />
-                                                {t(`way_${way}`)}
-                                            </label>
-                                        ))}
-                                    </span>
+                    <div>
+                        {data.groups.map((group) => {
+                            const shown = open === group.group;
+                            const on = group.kinds.filter((kind) => value(kind).zrzur || (kind.has_mail && value(kind).mail)).length;
+                            return (
+                                <div key={group.group} className='zbot:border-t zbot:border-border zbot:last:border-b'>
+                                    <button type='button' className='zbot-fold' aria-expanded={shown} onClick={() => setOpen(shown ? null : group.group)}>
+                                        <span className='zbot:flex-1 zbot:font-medium'>{t(`group_of_${group.group}`)}</span>
+                                        <span className='zbot:text-xs zbot-quiet'>{t('notify_on', { on, all: group.kinds.length })}</span>
+                                    </button>
+                                    {shown && (
+                                        <div role='group' aria-label={t(`group_of_${group.group}`)} className='zbot-in zbot:mb-2'>
+                                            {group.kinds.map((kind) => (
+                                                <div key={kind.id} className='zbot-kind zbot:flex zbot:min-h-10 zbot:flex-wrap zbot:items-center zbot:justify-between zbot:gap-x-4 zbot:border-t zbot:border-border zbot:py-1'>
+                                                    <span className='zbot:min-w-0 zbot:flex-[1_1_12rem] zbot:text-sm zbot:wrap-anywhere'>{kind.name}</span>
+                                                    <span className='zbot:grid zbot:grid-cols-[6rem_6rem] zbot:gap-2'>
+                                                        {(['zrzur', ...(kind.has_mail ? ['mail'] as const : [])] as const).map((way) => (
+                                                            <label key={way} className='zbot:flex zbot:min-h-10 zbot:items-center zbot:gap-2 zbot:text-sm'>
+                                                                <Checkbox disabled={!data.connected} checked={value(kind)[way]} onChange={(on) => setChanged((now) => ({ ...now, [kind.id]: { ...value(kind), ...now[kind.id], [way]: on } }))} />
+                                                                {t(`way_${way}`)}
+                                                            </label>
+                                                        ))}
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
-                            ))}
-                        </fieldset>
-                    ))}
+                            );
+                        })}
+                    </div>
                     {data.connected && <div><Button isLoading={busy} disabled={data.chosen && !dirty} onClick={save}>{t(data.chosen ? 'save' : 'notify_yes')}</Button></div>}
                 </div>
             )}

@@ -42,8 +42,9 @@ export default function Messages({ state, onState }: { state: State; onState: (s
                 )}
                 {open && choices.data && <RuleEditor {...open} groups={choices.data.groups} choices={choices.data} channels={places.data?.channels ?? []} roles={places.data?.roles ?? []} onSaved={changed} onClose={() => setOpen(null)} />}
             </Card>
-            <Owners state={state} onState={onState} />
-            <OwnBots state={state} onState={onState} />
+            {/* Owners of servers write through the first bot, and bots of servers are a matter of the whole panel. */}
+            {state.which === null && <Owners state={state} onState={onState} />}
+            {state.which === null && <OwnBots state={state} onState={onState} />}
         </>
     );
 }

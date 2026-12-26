@@ -27,7 +27,7 @@ final class Watch extends Command
 
     public const int DISK_FINE = 80;
 
-    protected $signature = 'zrzurbot:watch {post? : Only this one, and without waiting}';
+    protected $signature = 'zrzurbot:watch {post? : Only this one, and without waiting} {--apart : Not when the scheduler or the listener looked a moment ago}';
 
     protected $description = 'Update the server cards in Zrzur and send the messages about servers.';
 
@@ -36,24 +36,45 @@ final class Watch extends Command
 
     public function handle(): int
     {
+        // At the full minute the scheduler looks, and a listener that begins with it does its first round seconds later: a server is only
+        // said to be offline after two looks that lie apart.
+        if ($this->option('apart') && ! Cache::add('zrzurbot:looked', true, 30)) {
+            return self::SUCCESS;
+        }
+
+        return Bot::together($this->go(...));
+    }
+
+    private function go(): int
+    {
         if (! Bot::speaks()) {
             return self::SUCCESS;
         }
         $this->closed = [];
         $only = $this->argument('post');
-        // After an update of the extension the commands may read differently.
-        if ($only === null && Bot::ready() && Bot::text('commands') !== Commands::mark() && Cache::add('zrzurbot:commands-try', true, 3600)) {
+        // After an update of the extension the commands may read differently. Only a try that failed waits an hour.
+        if ($only === null && Bot::ready() && Bot::text('commands') !== Commands::mark() && Cache::add('zrzurbot:commands-wait', true, 3600)) {
             try {
                 Commands::register();
+                Cache::forget('zrzurbot:commands-wait');
             } catch (ApiProblem) {
                 // The page of the administrator shows that they are missing.
             }
         }
-        $posts = Post::query()->with(['server.node', 'server.allocation', 'server.egg'])->when($only !== null, fn ($query) => $query->whereKey((int) $only))->orderBy('id')->get();
+        if ($only === null && Shopping::changed()) {
+            Shopping::follow();
+        }
+        $posts = Post::query()->with(['server.node', 'server.allocation', 'server.egg', 'server.transfer'])->when($only !== null, fn ($query) => $query->whereKey((int) $only))->orderBy('id')->get();
         foreach ($posts->groupBy(static fn (Post $post): int => $post->own_id ?? 0) as $id => $mine) {
             $own = $id === 0 ? null : Own::query()->with('server')->find($id);
             if ($id === 0 ? Bot::ready() : $own?->chat_id !== null && $own->runs()) {
                 Own::as($own, fn () => $this->through($mine, $only !== null));
+            }
+        }
+        if ($only === null) {
+            Own::as(null, static fn () => rescue(Buyers::round(...)));
+            foreach ([null, ...Own::more()->orderBy('id')->get()] as $own) {
+                Own::as($own, static fn () => Bot::ready() && $own?->runs() !== false && rescue(Note::catchUp(...)));
             }
         }
 

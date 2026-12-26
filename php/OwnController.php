@@ -33,7 +33,7 @@ final class OwnController
         $own = Own::of($server);
         $said = [
             'open' => Own::open($server),
-            'full' => $own === null && Own::query()->count() >= Own::most(),
+            'full' => $own === null && Own::query()->whereNotNull('server_id')->count() >= Own::most(),
             'portal' => $own?->app ? "$own->app/developers" : (Bot::api() === Bot::API ? 'https://developers.zrzur.com' : (Bot::text('app') !== '' ? Bot::text('app').'/developers' : null)),
             'bot' => null,
         ];
@@ -108,7 +108,7 @@ final class OwnController
             throw Problem::of(429, 'slow');
         }
         try {
-            if (Own::query()->where('server_id', '!=', $server->id)->where(static fn ($any) => $any->where('bot_id', $bot)->orWhere('token_hash', $columns['token_hash']))->exists()) {
+            if (Own::query()->where(static fn ($any) => $any->whereNull('server_id')->orWhere('server_id', '!=', $server->id))->where(static fn ($any) => $any->where('bot_id', $bot)->orWhere('token_hash', $columns['token_hash']))->exists()) {
                 throw Problem::of(422, 'token_taken');
             }
             $old = Own::of($server);
@@ -117,7 +117,7 @@ final class OwnController
                 $old->away();
                 $old = null;
             }
-            if ($old === null && Own::query()->count() >= Own::most()) {
+            if ($old === null && Own::query()->whereNotNull('server_id')->count() >= Own::most()) {
                 throw Problem::of(422, 'own_full');
             }
             $own = $old ?? new Own(['server_id' => $server->id, 'bot_id' => $bot, 'language' => Bot::language($request->user()->language)]);

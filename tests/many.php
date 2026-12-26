@@ -143,7 +143,10 @@ $flood = array_map(fn () => $press(5), range(1, 200));
 $times = array_map(fn ($i) => $time($i), [6, 7, 8, 9]);
 $is('200 presses at one bot: the others still answer in time', ! in_array(null, $times, true) && max($times) < 3000, $times);
 sleep(5);
-$did = count(array_intersect_key($zrzur('callbacks') ?? [], array_flip($flood)));
+$said = array_intersect_key($zrzur('callbacks') ?? [], array_flip($flood));
+$is('nobody of the flood is left without an answer', count($said) === 200, count($said));
+// What was not taken was told to wait, at once and at no cost: only the others are work.
+$did = count(array_filter($said, static fn (array $one): bool => $one[0]['type'] !== 'Message'));
 $spent = microtime(true) - $start;
 // Twenty in ten seconds are taken from one bot; a slow machine needs longer than that to send all of them.
 $is('and it is held back', $did <= 20 * (1 + (int) ceil($spent / 10)) && $did < 100, [$did, $spent]);

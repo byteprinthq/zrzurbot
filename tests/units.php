@@ -4,6 +4,7 @@
 
 declare(strict_types=1);
 
+use ZrzurBot\Line;
 use ZrzurBot\Outside;
 use ZrzurBot\Players;
 use ZrzurBot\Signature;
@@ -11,7 +12,7 @@ use ZrzurBot\Text;
 
 $at = is_dir('/app/extensions/zrzurbot/php') ? '/app/extensions/zrzurbot/php' : dirname(__DIR__).'/php';
 is_file('/app/vendor/autoload.php') && require_once '/app/vendor/autoload.php';
-foreach (['Signature', 'Text', 'Players', 'Outside', 'Unusable'] as $class) {
+foreach (['Signature', 'Text', 'Players', 'Outside', 'Unusable', 'Line'] as $class) {
     require_once "$at/$class.php";
 }
 
@@ -99,6 +100,19 @@ foreach (['http://a.example', 'https://u:p@a.example', 'ftp://a', '', 'a.example
     }
 }
 $is('address', ['https', 'a.example', 8443], Outside::parts('https://A.example:8443/x'));
+
+// One server's bot: suggestions while somebody types take no press away, and a flood is told to wait for only so long.
+$line = new Line('own1', 1, 'bot', 'token', 'chat', 'hash', true);
+foreach (range(1, 30) as $unused) {
+    $line->takes(1000.0, true);
+}
+$is('typing takes no press away', true, $line->takes(1000.0));
+foreach (range(2, 20) as $unused) {
+    $line->takes(1000.0);
+}
+$is('the twenty-first press', false, $line->takes(1000.0));
+$is('and it is told to wait', true, $line->refuses(1000.0));
+$is('ten seconds later', true, $line->takes(1011.0));
 
 echo "$good fine, $bad wrong\n";
 exit($bad ? 1 : 0);

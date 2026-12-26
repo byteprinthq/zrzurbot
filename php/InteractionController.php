@@ -6,7 +6,6 @@ namespace ZrzurBot;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 
 /** The door for Zrzur. Nothing is read, looked up or written before the signature is right. */
 final class InteractionController
@@ -27,7 +26,7 @@ final class InteractionController
             return new JsonResponse(['error' => 'unknown request'], 400);
         }
         // The id is inside the signed body: the same one a second time is a copy somebody kept.
-        if (! Cache::add('zrzurbot:seen:'.$asked['_id'], true, 2 * Signature::TOLERANCE + 60)) {
+        if (! Seen::first($asked['_id'])) {
             return new JsonResponse(['error' => 'seen before'], 409);
         }
         if (($asked['application_id'] ?? null) !== Bot::text('bot_id')) {

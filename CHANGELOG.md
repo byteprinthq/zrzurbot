@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.0.0
+
+- A server is no longer said to be offline after looks that lie only seconds apart, which could happen when the bot's listener had just started.
+- A message that cannot be taken out of its channel because the address is not usable no longer breaks off the removing of the others, or the page.
+- Its styles no longer slow the whole panel down: they make the browser work out nothing again while none of the bot's dialogs is open.
+- When more presses come at once than a server's bot takes, the others are now told to wait, instead of getting no answer. Typing for suggestions no
+  longer counts against them.
+- Several bots for one panel, up to 20 beside the first: each with its own chat server, language, look, commands, limits, cards, messages and log. The bot
+  you have stays as it is. One process carries them all.
+- Each bot can answer everybody in one language, for example a German bot and an Arabic one, or each person in their own.
+- A new bot can take over language, look, commands and actions from another one. A bot can be switched off and on without losing anything.
+- Messages with buttons: write a title, a text and a picture address into a channel, with up to ten buttons that show somebody's servers, open one server,
+  connect the account, open help, status or tickets, give or take back a role, answer with your own text or open a web address. You choose which roles may press them.
+- Somebody who signs in to the panel with Zrzur (extension Sign-in) connects the bot with one click, without the number.
+- Commands your way: another name and explanation, who may use them, in which channels and in which not, a waiting time, no answer for everybody.
+- Up to 25 commands of your own for each bot, with title, text, picture and buttons.
+- "Who may do what where": channels against commands, seen with the roles you choose or as one person. Press a field to open or close it.
+- The bot in your own words: every sentence, button and title, for each language and each bot, with a picture of it while you write, a test message to
+  yourself and a way back to the original.
+- A line of your own under every card, and ready colours beside the free choice.
+- With the extension Shop the bot sells: `/shop`, `/wallet`, `/orders`, and for the team `/customer` and `/sales`. Buttons for the shop, one product, the wallet
+  and the orders fit into every message with buttons.
+- A role for everybody with a running server from the shop. The bot takes back only what it gave.
+- The first page shows what is left to do, what needs attention, what was sold and what the bot did last. The first message with buttons is made right there.
+- A bot that is taken away while its connection is in trouble takes its commands and messages out of the chat too.
+- Which signed requests were here is kept in the database. Installing an extension empties the panel's cache and no longer that memory.
+- Work behind a press steps back behind the first answers when the machine has too much to do.
+- When a bot leaves with many messages in one channel, it takes them out at the speed Zrzur allows instead of leaving some behind.
+- A message that could not be written yet is written later also on a panel without server cards.
+- After going back and updating again, the commands in the chat are renewed at once instead of up to an hour later.
+- After the extension is removed, the process that listens to the chat ends by itself. Before, it could stay connected.
+- While nothing happens the bot does much less: what is due each minute is done by the connected listener instead of starting PHP anew, settings are read once, and it looks around only when something was written.
+- Long texts of your own no longer make Zrzur refuse the lists of servers, schedules and backups.
+- What the pages refuse is said in the language of the person, not in English.
+- Its addresses are only registered when one of them is asked, so the other pages of the panel do not go through them.
+
 ## 1.2.0
 
 - A bot of its own for every server: its owner pastes a token, invites the bot and chooses commands, roles, channels and messages. One process carries them

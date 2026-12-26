@@ -14,7 +14,7 @@ final readonly class Cards
     public const int PAGE = 10;
 
     /** The violet of the bot's own picture, for everything that is not about a state. */
-    private const string COLOUR = '#7C6CF0';
+    public const string COLOUR = '#7C6CF0';
 
     private const array COLOURS = ['running' => '#3FB27F', 'starting' => '#E0A03A', 'stopping' => '#E0A03A', 'offline' => '#E05A5A', 'busy' => '#8A8FA3', 'silent' => '#8A8FA3'];
 
@@ -39,7 +39,24 @@ final readonly class Cards
      */
     public static function message(string $text = '', array $components = [], array $embeds = []): array
     {
-        return ['content' => $text, 'embeds' => $embeds, 'components' => $components];
+        // Words of the administrator's own may be longer than the place they stand in.
+        foreach ($embeds as &$embed) {
+            foreach (['title' => 256, 'description' => 4000] as $part => $most) {
+                if (isset($embed[$part])) {
+                    $embed[$part] = Text::cut($embed[$part], $most);
+                }
+            }
+        }
+
+        return ['content' => Text::cut($text, 2000), 'embeds' => $embeds, 'components' => $components];
+    }
+
+    /** @return array{text: string}|null what stands under a card: its own word, then the line of the owner */
+    private static function foot(string $own = ''): ?array
+    {
+        $all = implode("\n", array_filter([$own, Bot::foot()], static fn (string $one): bool => $one !== ''));
+
+        return $all === '' ? null : ['text' => $all];
     }
 
     /**
@@ -49,7 +66,7 @@ final readonly class Cards
      */
     public static function page(string $title, string $text, string $foot = ''): array
     {
-        return array_filter(['title' => $title, 'description' => $text, 'colour' => Bot::cardColour() ?: self::COLOUR, 'footer' => $foot === '' ? null : ['text' => $foot]], static fn (mixed $part): bool => $part !== null && $part !== '');
+        return array_filter(['title' => $title, 'description' => $text, 'colour' => Bot::cardColour() ?: self::COLOUR, 'footer' => self::foot($foot)], static fn (mixed $part): bool => $part !== null && $part !== '');
     }
 
     /** @return array{content: string, embeds: list<array<string, mixed>>, components: list<array<string, mixed>>} the card of one server: what it does now, and everything this person may do with it */
@@ -67,7 +84,7 @@ final readonly class Cards
             $menu[] = ['label' => Text::cut($this->say($word), 80), 'value' => $place, 'description' => Text::cut($this->say("about_$place"), 100)];
         }
         $last = [$this->button("c:$id", 'refresh'), $this->open($server)];
-        if (Bot::$own === null) {
+        if (! Bot::single()) {
             $last[] = $this->button('l:1', 'your_servers');
         }
 
@@ -123,7 +140,7 @@ final readonly class Cards
             $fields[] = $this->field('disk', self::size($now->disk).($server->disk > 0 ? ' / '.self::size($server->disk * 1048576) : ''));
         }
 
-        return ['title' => Text::title($server->name), 'colour' => Bot::cardColour() ?: self::COLOURS[$now->state], 'fields' => $fields];
+        return array_filter(['title' => Text::title($server->name), 'colour' => Bot::cardColour() ?: self::COLOURS[$now->state], 'fields' => $fields, 'footer' => self::foot()]);
     }
 
     /**
@@ -137,7 +154,7 @@ final readonly class Cards
         foreach ($servers as $server) {
             $state = $states[$server->id]->state;
             $lines[] = '**'.Text::name($server->name).'**  '.$this->say("state_$state");
-            $options[] = ['label' => Text::label($server->name), 'value' => $server->uuidShort, 'description' => $this->say("state_$state")];
+            $options[] = ['label' => Text::label($server->name), 'value' => $server->uuidShort, 'description' => Text::cut($this->say("state_$state"), 100)];
         }
         $turn = $pages > 1 ? [
             ['disabled' => $page <= 1] + $this->button('l:'.max(1, $page - 1), 'before'),
@@ -271,7 +288,7 @@ final readonly class Cards
         foreach ($schedules as $schedule) {
             $state = $this->say($schedule->is_active ? 'is_on' : 'is_off');
             $lines[] = '**'.Text::name($schedule->name)."**  $state".($schedule->is_active && $schedule->next_run_at !== null ? '  <t:'.$schedule->next_run_at->getTimestamp().':R>' : '');
-            $options[] = ['label' => Text::label($schedule->name), 'value' => $schedule->hashid, 'description' => $state.', '.$this->say('schedule_tasks', ['count' => $schedule->tasks->count()])];
+            $options[] = ['label' => Text::label($schedule->name), 'value' => $schedule->hashid, 'description' => Text::cut($state.', '.$this->say('schedule_tasks', ['count' => $schedule->tasks->count()]), 100)];
         }
         $back = $this->button("c:$server->uuidShort", 'back');
         if ($options === []) {
@@ -311,7 +328,7 @@ final readonly class Cards
             $about = $one['state'] === 'done' ? self::size($one['size']) : $this->say("backup_$one[state]");
             $lines[] = '**'.Text::name($one['name'], 60)."**  $about".($one['at'] > 0 ? "  <t:$one[at]:f>" : '');
             if ($one['state'] === 'done') {
-                $options[] = ['label' => Text::label($one['name']), 'value' => $one['ref'], 'description' => gmdate('Y-m-d H:i', $one['at'])." UTC, $about"];
+                $options[] = ['label' => Text::label($one['name']), 'value' => $one['ref'], 'description' => Text::cut(gmdate('Y-m-d H:i', $one['at'])." UTC, $about", 100)];
             }
         }
         $make = [];

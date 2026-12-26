@@ -19,7 +19,7 @@ use RuntimeException;
 /** The page of the administrators. What was entered as a secret is never given out again, only whether it is there. */
 final class AdminController
 {
-    private const array KEYS = ['api', 'app', 'token', 'secret', 'bot_id', 'bot_name', 'server_id', 'server_name', 'avatar', 'owner_id', 'dms', 'public', 'channels', 'roles', 'actions', 'language', 'commands', 'commands_at', 'ping_at', 'contact_at', 'other_bot', 'show_address', 'command_rules', 'owners', 'owner_channels', 'shown_name', 'card_colour'];
+    private const array KEYS = ['api', 'app', 'token', 'secret', 'bot_id', 'bot_name', 'server_id', 'server_name', 'avatar', 'owner_id', 'dms', 'public', 'fixed', 'channels', 'roles', 'actions', 'language', 'commands', 'commands_at', 'ping_at', 'contact_at', 'other_bot', 'show_address', 'command_rules', 'owners', 'owner_channels', 'shown_name', 'card_colour', 'foot', 'buyers_role', 'buyers_problem', 'shop_there'];
 
     /** See the channel, read back, write, show cards. Nothing to look after other people. */
     public const int RIGHTS = (1 << 20) | (1 << 21) | (1 << 22) | (1 << 26) | (1 << 28);
@@ -30,6 +30,10 @@ final class AdminController
         $bot = Bot::text('bot_id');
 
         return new JsonResponse([
+            'which' => Bot::$own?->id,
+            'label' => (string) Bot::$own?->label,
+            'enabled' => Bot::$own === null || Bot::$own->enabled,
+            'fixed' => $settings->get('fixed') === true,
             'api' => Bot::api(),
             'own' => Bot::api() !== Bot::API,
             'app' => Bot::text('app') ?: null,
@@ -37,7 +41,7 @@ final class AdminController
             'invite' => $bot === '' ? null : Bot::text('app')."/bot/$bot?permissions=".self::RIGHTS,
             'server' => Bot::text('server_id') === '' ? null : ['id' => Bot::text('server_id'), 'name' => Bot::text('server_name')],
             'secret' => Bot::text('secret') !== '',
-            'listening' => Gateway::listening(),
+            'listening' => Gateway::listening(Bot::$own),
             'dms' => $settings->get('dms') === true,
             'public' => $settings->get('public') === true,
             'avatar' => Bot::text('avatar') ?: null,
@@ -47,10 +51,13 @@ final class AdminController
             'contact' => self::when($settings->get('contact_at')),
             'other_bot' => $settings->get('other_bot') === true,
             'commands' => Bot::ready() && Bot::text('commands') === Commands::mark(),
-            'command_rules' => array_combine(Bot::COMMANDS, array_map(Bot::commandRule(...), Bot::COMMANDS)),
-            'look' => ['name' => Bot::shownName(), 'colour' => Bot::cardColour()],
-            'own_bots' => ['on' => Own::allowed(), 'most' => Own::most(), 'count' => Own::query()->count(), 'limit' => Own::LIMIT],
+            'command_rules' => $rules = array_combine(Bot::commands(), array_map(Bot::commandRule(...), Bot::commands())),
+            'command_people' => (object) Link::query()->with('user')->whereIn('zrzur_id', array_merge(...array_values(array_column($rules, 'people'))))->get()->mapWithKeys(static fn (Link $link): array => [$link->zrzur_id => (string) ($link->user?->username ?? $link->name)])->all(),
+            'look' => ['name' => Bot::shownName(), 'colour' => Bot::cardColour(), 'foot' => Bot::foot()],
+            'own_bots' => ['on' => Own::allowed(), 'most' => Own::most(), 'count' => Own::query()->whereNotNull('server_id')->count(), 'limit' => Own::LIMIT],
             'owners' => ['on' => Bot::ownersMay(), 'channels' => Bot::ownerChannels()],
+            'buyers' => Bot::$own === null && Shopping::there() ? ['role' => Buyers::role(), 'problem' => Bot::text('buyers_problem')] : null,
+            'studio' => app(\Pterodactyl\Services\Extensions\ExtensionRepository::class)->enabled()->has('botstudio'),
             'language' => Bot::ownLanguage(),
             'limits' => ['channels' => Bot::many('channels'), 'roles' => Bot::many('roles'), 'actions' => Bot::actions(), 'address' => Bot::showsAddress()],
         ]);
@@ -71,7 +78,7 @@ final class AdminController
     }
 
     /** Whether this Zrzur lets anybody write to a bot, and whether this bot may be found: both decide how people can connect. */
-    private static function abilities(array $node, string $bot): void
+    public static function abilities(array $node, string $bot): void
     {
         Bot::settings()->setMany(['dms' => ($node['features']['bot_dms'] ?? false) === true, 'public' => rescue(static fn () => Api::bot()->isPublic($bot), false, false)]);
     }
@@ -79,6 +86,9 @@ final class AdminController
     /** Address and token always come together: a token never goes to an address it was not given for. */
     public function bot(Request $request): JsonResponse
     {
+        if (Bot::$own !== null) {
+            return (new BotsController)->token($request, Bot::$own);
+        }
         $request->validate(['api' => ['nullable', 'string', 'max:200'], 'token' => ['required', 'string', 'min:20', 'max:300', 'regex:/^[\x21-\x7E]+$/D']]);
         $api = rtrim(trim($request->string('api')->toString()) ?: Bot::API, '/');
         $token = $request->string('token')->toString();
@@ -92,17 +102,18 @@ final class AdminController
             throw Problem::of(422, 'no_bot');
         }
         if (Own::query()->where('bot_id', $me['_id'])->exists()) {
-            throw Problem::of(422, 'bot_of_server');
+            throw Problem::of(422, Own::more()->where('bot_id', $me['_id'])->exists() ? 'bot_there' : 'bot_of_server');
         }
         $app = is_string($node['app'] ?? null) && filter_var($node['app'], FILTER_VALIDATE_URL) && preg_match('~^https?://~', $node['app']) ? rtrim($node['app'], '/') : 'https://app.zrzur.com';
         $settings = Bot::settings();
         if ($api !== Bot::api()) {
-            // Another Zrzur has other people behind the same kind of ids.
+            // Another Zrzur has other people behind the same kind of ids, and knows none of the other bots.
             Link::query()->delete();
-            Rule::query()->whereNull('own_id')->delete();
+            Rule::query()->where('own_id', Bot::$own?->id)->delete();
         }
         if ($api !== Bot::api() || $me['_id'] !== Bot::text('bot_id')) {
-            Post::query()->whereNull('own_id')->delete();
+            Post::query()->where('own_id', Bot::$own?->id)->delete();
+            Note::mine()->delete();
             Bot::forget(...array_diff(self::KEYS, ['language', 'actions']));
         }
         $files = $node['features']['autumn']['url'] ?? null;
@@ -136,7 +147,7 @@ final class AdminController
         return $this->state();
     }
 
-    private function choose(string $server): void
+    public function choose(string $server): void
     {
         try {
             $there = Api::bot()->server($server);
@@ -147,10 +158,12 @@ final class AdminController
         }
         $settings = Bot::settings();
         if ($server !== Bot::text('server_id')) {
-            Post::query()->whereNull('own_id')->delete();
-            Bot::forget('channels', 'roles', 'commands', 'commands_at', 'command_rules', 'owner_channels');
+            Post::query()->where('own_id', Bot::$own?->id)->delete();
+            Note::mine()->delete();
+            Bot::forget('channels', 'roles', 'commands', 'commands_at', 'command_rules', 'owner_channels', ...(Bot::$own === null ? ['buyers_role', 'buyers_problem'] : []));
+            Bot::$own === null && DB::table('zrzurbot_buyers')->delete();
             // Their channels were on the other chat server. Webhooks stay.
-            Rule::query()->whereNull('own_id')->whereNotNull('channel_id')->update(['enabled' => false]);
+            Rule::query()->where('own_id', Bot::$own?->id)->whereNotNull('channel_id')->update(['enabled' => false]);
         }
         $settings->setMany(['server_id' => $server, 'server_name' => Text::label((string) ($there['name'] ?? ''), 80)]);
         $this->ask(Commands::register(...));
@@ -223,7 +236,7 @@ final class AdminController
 
     public function disconnect(): Response
     {
-        self::clear();
+        Bot::$own === null ? self::clear() : Bot::$own->away();
 
         return new Response(status: 204);
     }
@@ -234,8 +247,11 @@ final class AdminController
         self::leave();
         $own = Own::query()->exists();
         Entry::query()->where(static fn ($any) => $any->whereNull('rule_id')->orWhereNotIn('rule_id', Rule::query()->whereNotNull('own_id')->select('id')))->delete();
-        Rule::query()->whereNull('own_id')->delete();
-        Post::query()->whereNull('own_id')->delete();
+        Rule::query()->where('own_id', Bot::$own?->id)->delete();
+        Post::query()->where('own_id', Bot::$own?->id)->delete();
+        Note::mine()->delete();
+        Texts::clear(null);
+        DB::table('zrzurbot_buyers')->delete();
         if ($own) {
             // The bots of the servers stay, and with them the people who use them and the Zrzur they are on.
             Bot::forget(...array_diff(self::KEYS, ['api', 'actions', 'command_rules']));
@@ -256,7 +272,8 @@ final class AdminController
                 break;
             }
             if ($own->chat_id !== null) {
-                rescue(static fn () => Own::as($own, static fn () => Api::bot()->commands($own->bot_id, $own->chat_id, [])), null, false);
+                // A further bot of the panel takes its cards with it, as the first does.
+                rescue(static fn () => Own::as($own, $own->server_id === null ? self::leave(...) : static fn () => Api::bot()->commands($own->bot_id, $own->chat_id, [])), null, false);
             }
         }
         // Written again once somebody listens again.
@@ -270,18 +287,25 @@ final class AdminController
             $until = microtime(true) + 15;
             try {
                 Api::bot()->commands(Bot::text('bot_id'), Bot::text('server_id'), []);
-                foreach (Post::query()->whereNull('own_id')->whereNotNull('message_id')->get() as $post) {
+                foreach (Post::query()->where('own_id', Bot::$own?->id)->whereNotNull('message_id')->get() as $post) {
                     if (microtime(true) > $until) {
                         break;
                     }
-                    self::take($post);
+                    self::take($post, $until);
+                }
+                foreach (Note::mine()->whereNotNull('message_id')->get() as $note) {
+                    if (microtime(true) > $until) {
+                        break;
+                    }
+                    $note->take($until);
                 }
             } catch (RuntimeException) {
                 // Zrzur does not answer or the token is no longer good. That must not keep anybody from leaving.
             }
-            Post::query()->whereNull('own_id')->update(['message_id' => null, 'shown' => null]);
+            Post::query()->where('own_id', Bot::$own?->id)->update(['message_id' => null, 'shown' => null]);
+            Note::mine()->where(static fn ($any) => $any->whereNull('problem')->orWhere('problem', '!=', 'gone'))->update(['message_id' => null]);
             Bot::forget('commands', 'commands_at');
-            Cache::forget('zrzurbot:commands-try');
+            Cache::forget('zrzurbot:commands-wait');
         }
     }
 
@@ -316,6 +340,24 @@ final class AdminController
         return $this->state();
     }
 
+    /** The role for everybody with a running server from the shop. Empty: none. */
+    public function buyers(Request $request): JsonResponse
+    {
+        Bot::$own === null && Shopping::there() || throw Problem::of(404, 'gone');
+        $role = (string) ($request->validate(['role' => ['present', 'nullable', 'string', 'max:26']])['role'] ?? '');
+        if ($role !== '') {
+            try {
+                $roles = array_column(self::there()['roles'], null, 'id');
+            } catch (RuntimeException $problem) {
+                throw Problem::from($problem);
+            }
+            ($roles[$role]['givable'] ?? false) || throw Problem::of(422, 'role_power');
+        }
+        Buyers::set($role);
+
+        return $this->state();
+    }
+
     /** Lets the owner of this panel switch messages by the panel's bot on from the page of a server. */
     public function owners(Request $request): JsonResponse
     {
@@ -326,25 +368,12 @@ final class AdminController
         return $this->state();
     }
 
-    /** Which commands there are, and who may use them where. */
-    public function commandRules(Request $request): JsonResponse
+    /** Tells Zrzur the commands again when they are not what it was told. */
+    public function renew(): void
     {
-        $this->ready();
-        $rules = [];
-        foreach (Bot::COMMANDS as $command) {
-            $request->validate([
-                "rules.$command.on" => ['required', 'boolean'],
-                "rules.$command.roles" => ['present', 'array', 'max:50'], "rules.$command.roles.*" => ['string', 'regex:/^[0-9A-HJKMNP-TV-Z]{26}$/D'],
-                "rules.$command.channels" => ['present', 'array', 'max:50'], "rules.$command.channels.*" => ['string', 'regex:/^[0-9A-HJKMNP-TV-Z]{26}$/D'],
-            ]);
-            $rules[$command] = ['on' => $request->boolean("rules.$command.on"), 'roles' => array_values(array_unique($request->array("rules.$command.roles"))), 'channels' => array_values(array_unique($request->array("rules.$command.channels")))];
-        }
-        Bot::settings()->setMany(['command_rules' => $rules]);
         if (Bot::text('commands') !== Commands::mark()) {
             $this->ask(Commands::register(...));
         }
-
-        return $this->state();
     }
 
     /** How the bot looks, and whether owners of servers may set messages. */
@@ -352,19 +381,23 @@ final class AdminController
     {
         $this->ready();
         $request->validate([
-            'name' => ['nullable', 'string', 'max:32'], 'colour' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/D'],
-            'language' => ['required', 'string', Must::in(Bot::LANGUAGES)],
+            'name' => ['nullable', 'string', 'max:32'], 'colour' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/D'], 'foot' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'language' => ['required', 'string', Must::in(Bot::LANGUAGES)], 'fixed' => ['nullable', 'boolean'],
             'owners' => ['required', 'boolean'], 'channels' => ['present', 'array', 'max:50'], 'channels.*' => ['string', 'regex:/^[0-9A-HJKMNP-TV-Z]{26}$/D'],
         ]);
         Bot::settings()->setMany([
             'shown_name' => trim($request->string('name')->toString()) === '' ? '' : Text::label($request->string('name')->toString(), 32),
             'card_colour' => $request->string('colour')->toString(),
+            'foot' => ! $request->has('foot') ? Bot::foot() : (trim($request->string('foot')->toString()) === '' ? '' : Text::quiet(Text::label($request->string('foot')->toString(), 100))),
             'language' => $request->string('language')->toString(),
-            'owners' => $request->boolean('owners'),
-            'owner_channels' => array_values(array_unique($request->array('channels'))),
-        ]);
+            'fixed' => $request->boolean('fixed'),
+            // Owners of servers write through the first bot.
+        ] + (Bot::$own !== null ? [] : ['owners' => $request->boolean('owners'), 'owner_channels' => array_values(array_unique($request->array('channels')))]));
         // Cards are written again with the new look.
-        Post::query()->update(['shown' => null, 'shown_at' => null]);
+        Post::query()->where('own_id', Bot::$own?->id)->update(['shown' => null, 'shown_at' => null]);
+        // Its messages too, whose colour and button names may be those of the bot, and in a language of its own the commands.
+        Note::again();
+        $this->renew();
 
         return $this->state();
     }
@@ -377,7 +410,7 @@ final class AdminController
         return new JsonResponse($this->ask(static fn (): array => self::there()));
     }
 
-    /** @return array{channels: list<array{id: string, name: string}>, roles: list<array{id: string, name: string}>} */
+    /** @return array{channels: list<array{id: string, name: string}>, roles: list<array{id: string, name: string, givable: bool}>} */
     public static function there(): array
     {
         $there = Api::bot()->server(Bot::text('server_id'));
@@ -389,7 +422,7 @@ final class AdminController
         }
         foreach ((array) ($there['roles'] ?? []) as $id => $role) {
             if (is_array($role) && Bot::isId($id)) {
-                $roles[] = ['id' => $id, 'name' => Text::label((string) ($role['name'] ?? ''), 60)];
+                $roles[] = ['id' => $id, 'name' => Text::label((string) ($role['name'] ?? ''), 60), 'givable' => Roles::givable($role)];
             }
         }
 
@@ -409,7 +442,10 @@ final class AdminController
 
     public function links(Request $request): JsonResponse
     {
-        $page = Link::query()->with('user')->orderByDesc('id')->paginate(20, page: max(1, $request->integer('page', 1)));
+        $search = Text::cut(trim((string) $request->query('search', '')), 60);
+        $like = '%'.addcslashes($search, '%_\\').'%';
+        $page = Link::query()->with('user')->when($search !== '', static fn ($some) => $some->where(static fn ($any) => $any->where('name', 'like', $like)->orWhereHas('user', static fn ($user) => $user->where('username', 'like', $like))))
+            ->orderByDesc('id')->paginate(20, page: max(1, $request->integer('page', 1)));
 
         return new JsonResponse(['pages' => $page->lastPage(), 'total' => $page->total(), 'links' => array_map(static fn (Link $link): array => [
             'id' => $link->id, 'user' => $link->user?->username, 'name' => $link->name, 'zrzur' => $link->zrzur_id,
@@ -426,7 +462,7 @@ final class AdminController
 
     public function posts(): JsonResponse
     {
-        return new JsonResponse(Post::query()->whereNull('own_id')->with('server')->orderBy('id')->get()->map(self::shown(...))->values());
+        return new JsonResponse(Post::query()->where('own_id', Bot::$own?->id)->with('server')->orderBy('id')->get()->map(self::shown(...))->values());
     }
 
     /** @return array<string, mixed> */
@@ -449,7 +485,7 @@ final class AdminController
             throw Problem::of(422, 'channel_there');
         }
         try {
-            $post = Post::query()->create($given + ['server_id' => $server->id, 'channel_id' => $channel, 'off_count' => -1, 'backups_after' => now()]);
+            $post = Post::query()->create($given + ['server_id' => $server->id, 'own_id' => Bot::$own?->id, 'channel_id' => $channel, 'off_count' => -1, 'backups_after' => now()]);
         } catch (UniqueConstraintViolationException) {
             throw Problem::of(409, 'twice');
         }
@@ -461,7 +497,7 @@ final class AdminController
     public function changePost(Request $request, int $post): JsonResponse
     {
         $this->ready();
-        self::change(Post::query()->whereNull('own_id')->find($post) ?? throw Problem::of(404, 'gone'), self::given($request));
+        self::change(Post::query()->where('own_id', Bot::$own?->id)->find($post) ?? throw Problem::of(404, 'gone'), self::given($request));
 
         return $this->posts();
     }
@@ -488,7 +524,7 @@ final class AdminController
     public function again(int $post): JsonResponse
     {
         $this->ready();
-        self::anew(Post::query()->whereNull('own_id')->find($post) ?? throw Problem::of(404, 'gone'));
+        self::anew(Post::query()->where('own_id', Bot::$own?->id)->find($post) ?? throw Problem::of(404, 'gone'));
 
         return $this->posts();
     }
@@ -504,7 +540,7 @@ final class AdminController
 
     public function removePost(int $post): Response
     {
-        $post = Post::query()->whereNull('own_id')->find($post) ?? throw Problem::of(404, 'gone');
+        $post = Post::query()->where('own_id', Bot::$own?->id)->find($post) ?? throw Problem::of(404, 'gone');
         self::take($post);
         $post->delete();
 
@@ -512,15 +548,9 @@ final class AdminController
     }
 
     /** Takes a card out of its channel; it may be gone already. */
-    public static function take(Post $post): void
+    public static function take(Post $post, float $until = 0.0): void
     {
-        if ($post->message_id === null) {
-            return;
-        }
-        try {
-            Api::bot()->delete($post->channel_id, $post->message_id);
-        } catch (RuntimeException) {
-        }
+        $post->message_id === null || Api::bot()->gone($post->channel_id, $post->message_id, $until);
     }
 
     /** @return array{card: bool, address: bool, alerts: list<string>} */

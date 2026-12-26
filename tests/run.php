@@ -201,7 +201,10 @@ $H = '01PERS0N0000000000000000HH';
 $S = '01PERS0N0000000000000000SS';
 $two = config('pterodactyl.auth.2fa_required');
 $private = ZrzurBot\Bot::privateNetwork();
-register_shutdown_function(function () use ($helper, $stranger, $sub, $private, &$said, &$done): void {
+$asWas = array_intersect_key($survival->getAttributes(), array_flip(['name', 'status', 'backup_limit']));
+register_shutdown_function(function () use ($helper, $stranger, $sub, $private, $survival, $asWas, &$said, &$done): void {
+    // Also when a part broke off in the middle: the other files look for it by its name.
+    DB::table('servers')->where('id', $survival->id)->update($asWas);
     if ($done === null) {
         echo 'BROKE OFF, the last answer was: '.mb_substr((string) json_encode($said, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 0, 1500)."\n";
     }
@@ -226,6 +229,9 @@ $link = function (string $who, User $user) use ($command, $ask, $own, $is): arra
 $clear = fn () => store(function (array &$all): void { $all['wrote'] = []; });
 $messages = fn (): array => array_values($zrzur('messages') ?? []);
 $give = ['server' => '7884b7d9', 'channel' => ROOM2, 'card' => true, 'address' => false, 'alerts' => ['down', 'backup', 'disk']];
+// Tickets are there with the extension Support only.
+$more = app(\Pterodactyl\Services\Extensions\ExtensionRepository::class)->enabled()->has('support') ? ['tickets'] : [];
+$more = [...(ZrzurBot\Shopping::there() ? ZrzurBot\Shopping::COMMANDS : []), ...$more];
 // Every part stands alone: "run.php 3" makes the connected bot and the four people itself. Without a number all parts run.
 $which = (int) ($argv[1] ?? 0);
 $ready = function () use ($ask, $admin, $friend, $helper, $stranger, $token, $base, $own, $link, $is, $power, $survival, $A, $F, $H, $S): void {
@@ -236,6 +242,8 @@ $ready = function () use ($ask, $admin, $friend, $helper, $stranger, $token, $ba
         }
         foreach ([[$A, $admin], [$F, $friend], [$H, $helper], [$S, $stranger]] as [$who, $user]) {
             [$code, $number] = $link($who, $user);
+            // The part before may have used up the tries of this minute.
+            RateLimiter::clear('zrzurbot-link'.sha1((string) $user->id));
             $is("ready: $user->username", ($got = $ask($user, 'POST', "$own/link", ['code' => $code, 'number' => $number]))[0] === 200, $got);
         }
     }
@@ -278,7 +286,7 @@ if (in_array($which, [0, 1], true)) {
     $is('server not there', ($got = $ask($admin, 'POST', "$base/server", ['server' => ulid()]))[0] === 422 && str_contains($got[2], 'invite link'), $got);
     $got = $ask($admin, 'POST', "$base/server", ['server' => 'https://app.zrzur.test/server/'.CHAT.'/channel/'.ROOM]);
     $is('server by address', $got[0] === 200 && $got[1]['server'] === ['id' => CHAT, 'name' => 'Pixel Friends'] && $got[1]['commands'] === true, $got);
-    $is('commands arrived', count($zrzur('commands')) === 11, array_column($zrzur('commands') ?? [], 'name'));
+    $is('commands arrived', count($zrzur('commands')) === 10 + count($more), array_column($zrzur('commands') ?? [], 'name'));
     $is('seven languages', count($zrzur('commands')[0]['description_localizations']) === 6);
     $is('secret wrong', $ask($admin, 'POST', "$base/secret", ['secret' => 'zrzur_sign_xyz'])[0] === 422);
     $ping = fn (array $more = []): string => json_encode($more + ['type' => 'Ping', '_id' => ulid(), 'application_id' => BOT, 'version' => 1]);
@@ -298,6 +306,9 @@ if (in_array($which, [0, 1], true)) {
     $is('first time', $post($once)[0] === 200);
     $is('a copy', $post($once)[0] === 409);
     $is('a copy signed again', $post($once, time() - 5)[0] === 409);
+    // Installing any extension empties the panel's cache. The memory of requests must not lie there.
+    Cache::forget('zrzurbot:seen:'.json_decode($once)->_id);
+    $is('remembered outside the cache', DB::table('zrzurbot_requests')->where('id', json_decode($once)->_id)->value('until') > time() + 2 * ZrzurBot\Signature::TOLERANCE && $post($once)[0] === 409);
     $is('not json', $post('hello')[0] === 400);
     $is('no id', $post('{"type":"Ping"}')[0] === 400);
     $is('id is a list', $post('{"type":"Ping","_id":["x"]}')[0] === 400);
@@ -319,8 +330,10 @@ if (in_array($which, [0, 1], true)) {
     $is('the way to the panel runs only its own lines', curl_getinfo($door, CURLINFO_RESPONSE_CODE) === 200 && str_contains($page, "script-src 'sha256-".base64_encode(hash('sha256', $script[1] ?? '', true))."'") && str_contains(strtolower($page), 'referrer-policy: no-referrer'), $page);
     $is('no code', $ask($admin, 'POST', "$own/look", ['code' => 'x'])[0] === 404);
     $got = $ask($admin, 'POST', "$own/look", ['code' => $code]);
-    $is('whose link', $got[1] === ['name' => 'pixel', 'id' => $A], $got);
+    $is('whose link', array_intersect_key($got[1], ['name' => 1, 'id' => 1, 'known' => 1]) === ['name' => 'pixel', 'id' => $A, 'known' => false], $got);
     $is('number not given away', ! str_contains($got[2], $number));
+    // Ten tries a minute for each account, and what ran just before counts too: these start anew.
+    RateLimiter::clear('zrzurbot-link'.sha1((string) $admin->id));
     foreach (['', '12345', 'abcdef', 123456] as $wrong) {
         $is('number form', $ask($admin, 'POST', "$own/link", ['code' => $code, 'number' => $wrong])[0] === 422);
     }
@@ -345,6 +358,7 @@ if (in_array($which, [0, 1], true)) {
     foreach ([[$F, $friend], [$H, $helper], [$S, $stranger]] as [$who, $user]) {
         [$code, $number] = $link($who, $user);
         if ($user->id === $friend->id) {
+            RateLimiter::clear('zrzurbot-link'.sha1((string) $admin->id));
             $is('panel account twice', $ask($admin, 'POST', "$own/link", ['code' => $code, 'number' => $number])[0] === 409);
         }
         $is('linked '.$user->username, $ask($user, 'POST', "$own/link", ['code' => $code, 'number' => $number])[0] === 200);
@@ -473,7 +487,8 @@ if (in_array($which, [0, 3], true)) {
 
     $limit = $survival->backup_limit;
     // The panel allows two backups in ten minutes, and the test before this one may have made them.
-    config(['backups.throttles.limit' => 0, 'backups.throttles.period' => 0]);
+    // It answers in its own process, so its limit stays: what was made before is dated an hour back.
+    Backup::withTrashed()->where('server_id', $survival->id)->update(['created_at' => now()->subHour()]);
     $survival->update(['backup_limit' => 0]);
     $is('no backups allowed', str_contains($command($A, 'backup', ['server' => '7884b7d9', 'name' => 'x'])['content'], 'may not have backups'));
     $survival->update(['backup_limit' => $survival->backups()->count() + 1]);
@@ -540,7 +555,7 @@ if (in_array($which, [0, 3], true)) {
     $is('a command switched off, in the private menu', str_contains($got['content'] ?? '', 'switched off'), $got);
     $rules([]);
     $got = $set(['actions' => ['start']]);
-    $is('fewer commands', array_column($zrzur('commands'), 'name') === ['help', 'link', 'unlink', 'servers', 'server', 'status', 'tickets'] && $got[1]['commands'] === true, array_column($zrzur('commands'), 'name'));
+    $is('fewer commands', array_column($zrzur('commands'), 'name') === ['help', 'link', 'unlink', 'servers', 'server', 'status', ...$more] && $got[1]['commands'] === true, array_column($zrzur('commands'), 'name'));
     $got = $command($A, 'server', ['server' => '7884b7d9']);
     $is('fewer buttons', array_values(array_diff($buttons($got), ['n:7884b7d9'])) === ['c:7884b7d9', 'link', 'l:1'], $buttons($got));
     $is('old button', str_contains($click($A, 'y:stop:7884b7d9')['content'], 'may not'));
@@ -598,6 +613,16 @@ if (in_array($which, [0, 4], true)) {
     Cache::forget("resources:$survival->uuid");
     $state = ZrzurBot\Reading::of($survival, true)->state;
     if ($state === 'offline') {
+        $unseen = fn () => $one->fresh()->update(['off_count' => 0, 'off_since' => null]);
+        // The scheduler and a listener that has just begun come seconds after each other.
+        Cache::forget('zrzurbot:looked');
+        $unseen();
+        ZrzurBot\Work::round();
+        ZrzurBot\Work::round();
+        $is('two looks seconds apart count once', count($messages()) === 1 && $one->fresh()->off_count === 1, [count($messages()), $one->fresh()->off_count]);
+        // From here the looks are counted: none has happened, and for a while none happens by itself.
+        Cache::put('zrzurbot:looked', true, 60);
+        $unseen();
         $watch();
         $is('one check is not enough', count($messages()) === 1);
         $watch();

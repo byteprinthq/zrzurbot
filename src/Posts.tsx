@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import { findServers, type Named, type Post, postsApi, type What } from './api';
 import { Dot, Field, Problem, Sure, type Tone, useWork } from './parts';
 import { ago, useWords } from './words';
+import { mark } from './mark';
 
 const tones: Record<string, Tone> = { running: 'good', starting: 'wait', stopping: 'wait', offline: 'bad' };
 const alerts = ['down', 'backup', 'disk'] as const;
@@ -93,7 +94,7 @@ function Edit({ own, post, channels, onSaved, onClose }: { own?: string; post: P
 
     return (
         <Dialog open onClose={onClose} title={t(post ? 'post_change' : 'post_new')} preventExternalClose={busy} hideCloseIcon>
-            <div dir={dir} className='zbot-dialog zbot:grid zbot:gap-4'>
+            <div dir={dir} ref={mark} className='zbot-dialog zbot:grid zbot:gap-4'>
                 {!post && (
                     <>
                         {!own && <Field label={t('post_server')} htmlFor={`${id}-server`}>
@@ -122,7 +123,7 @@ function Edit({ own, post, channels, onSaved, onClose }: { own?: string; post: P
                     </>
                 )}
                 <Switch controlPosition='end' label={t('post_card')} description={t('post_card_text')} checked={what.card} onChange={(card) => setWhat({ ...what, card })} />
-                {what.card && <div className='zbot-in'><Switch controlPosition='end' label={t('post_address')} checked={what.address} onChange={(address) => setWhat({ ...what, address })} />
+                {what.card && <div className='zbot-in zbot:grid zbot:gap-4'><Switch controlPosition='end' label={t('post_address')} checked={what.address} onChange={(address) => setWhat({ ...what, address })} />
                     <Field label={t('post_every')} htmlFor={`${id}-every`}><Input id={`${id}-every`} type='number' min={1} max={60} value={what.every} onChange={(event) => setWhat({ ...what, every: Math.min(60, Math.max(1, Number(event.target.value) || 1)) })} /></Field></div>}
                 <div className='zbot:border-t zbot:border-border zbot:pt-2'>
                     {alerts.map((alert) => (

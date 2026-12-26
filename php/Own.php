@@ -13,10 +13,11 @@ use Pterodactyl\Models\Server;
 use Throwable;
 
 /**
- * The bot of one server, made by its own people in the developer portal of Zrzur. It knows this one server and nothing else.
+ * A bot beside the panel's first one, which lives in the settings. With a server it is that server's own, made by its people: it knows this one
+ * server and nothing else. Without one it is a further bot of the panel, with a language, chat server, commands and messages of its own.
  *
  * @property int $id
- * @property int $server_id
+ * @property int|null $server_id
  * @property int|null $user_id
  * @property string $api the Zrzur the token was given for; it never goes to another one
  * @property string $app
@@ -25,12 +26,15 @@ use Throwable;
  * @property string $bot_id
  * @property string $name
  * @property string $avatar
+ * @property string $label what the administrator calls a further bot
+ * @property bool $enabled
  * @property string|null $chat_id the chat server it works in
  * @property string $chat_name
  * @property string $language
  * @property list<string>|null $channels
  * @property list<string>|null $roles
  * @property array<string, array{on?: bool, roles?: list<string>, channels?: list<string>}>|null $commands
+ * @property array<string, mixed>|null $settings see Kept
  * @property string $mark
  * @property string|null $problem token (refused by Zrzur) or silent
  * @property-read Server|null $server
@@ -42,6 +46,9 @@ final class Own extends Model
 
     public const int LIMIT = 200;
 
+    /** Further bots of the panel itself. */
+    public const int MORE = 20;
+
     /** What it has of the commands: the list of servers makes no sense for one. */
     public const array COMMANDS = ['link', 'server', 'console', 'players', 'backup', 'schedule'];
 
@@ -51,7 +58,7 @@ final class Own extends Model
 
     protected $hidden = ['token', 'token_hash'];
 
-    protected $casts = ['server_id' => 'integer', 'user_id' => 'integer', 'channels' => 'array', 'roles' => 'array', 'commands' => 'array'];
+    protected $casts = ['server_id' => 'integer', 'user_id' => 'integer', 'channels' => 'array', 'roles' => 'array', 'commands' => 'array', 'settings' => 'array', 'enabled' => 'boolean'];
 
     /** @return BelongsTo<Server, $this> */
     public function server(): BelongsTo
@@ -82,31 +89,42 @@ final class Own extends Model
         return self::query()->where('server_id', $server->id)->first()?->setRelation('server', $server);
     }
 
+    /** The further bots of the panel. @return Builder<self> */
+    public static function more(): Builder
+    {
+        return self::query()->whereNull('server_id');
+    }
+
     /** Whether it works now. A suspended server is silent in the chat too. */
     public function runs(): bool
     {
+        if ($this->server_id === null) {
+            return $this->enabled && $this->api === Bot::api() && $this->problem !== 'token';
+        }
+
         return $this->server !== null && ! $this->server->isSuspended() && $this->api === Bot::api() && $this->problem !== 'token' && self::open($this->server);
     }
 
     /** The first ones made, up to the highest number: lowering it stops the newest. @return list<self> */
     public static function running(): array
     {
+        $more = array_values(self::more()->orderBy('id')->limit(self::MORE)->get()->filter(static fn (self $one): bool => $one->runs())->all());
         if (! self::allowed()) {
-            return [];
+            return $more;
         }
         $all = self::query()->with('server')->whereHas('server', static fn (Builder $server) => $server->whereNull('status')->orWhere('status', '!=', Server::STATUS_SUSPENDED))
             ->orderBy('id')->limit(self::most())->get();
 
         $api = Bot::api();
 
-        return array_values($all->filter(static fn (self $one): bool => $one->api === $api && $one->problem !== 'token' && Allowed::open($one->server)
-            && Allowed::limit($one->server, 'own_bot', true) === true)->all());
+        return [...$more, ...array_values($all->filter(static fn (self $one): bool => $one->api === $api && $one->problem !== 'token' && Allowed::open($one->server)
+            && Allowed::limit($one->server, 'own_bot', true) === true)->all())];
     }
 
-    /** Whether any server has one, as far as a quick look tells. */
+    /** Whether there is any beside the first, as far as a quick look tells. */
     public static function any(): bool
     {
-        return self::allowed() && self::query()->exists();
+        return self::more()->where('enabled', true)->exists() || (self::allowed() && self::query()->whereNotNull('server_id')->exists());
     }
 
     /** Whether this server's bot can write to its chat server. */
@@ -154,20 +172,29 @@ final class Own extends Model
     /** Takes it out of the chat as well as it still can, and forgets it with its messages. */
     public function away(): void
     {
+        // Off first: nobody who looks now writes its commands or cards again.
+        self::query()->whereKey($this->id)->update(['enabled' => false]);
         self::as($this, static function (): void {
-            if (Bot::ready() && Bot::$own?->problem === null && Bot::$own?->api === Bot::api()) {
+            // A connection in trouble keeps nobody from writing: only a token that is no longer good does.
+            if (Bot::ready() && Bot::$own?->problem !== 'token' && Bot::$own?->api === Bot::api()) {
+                // The commands go whatever happens to the messages.
+                rescue(static fn () => Api::bot()->commands(Bot::text('bot_id'), Bot::text('server_id'), []), null, false);
                 try {
                     $until = microtime(true) + 10;
                     foreach (Post::query()->where('own_id', Bot::$own->id)->whereNotNull('message_id')->get() as $post) {
-                        microtime(true) < $until && AdminController::take($post);
+                        AdminController::take($post, $until);
                     }
-                    Api::bot()->commands(Bot::text('bot_id'), Bot::text('server_id'), []);
+                    foreach (Note::mine()->get() as $note) {
+                        $note->take($until);
+                    }
                 } catch (\RuntimeException) {
                     // Zrzur does not answer, or the token is no longer good. That keeps nobody from leaving.
                 }
             }
         });
         Post::query()->where('own_id', $this->id)->delete();
+        Note::query()->where('own_id', $this->id)->delete();
+        Texts::clear($this->id);
         $rules = Rule::query()->where('own_id', $this->id)->pluck('id');
         Entry::query()->whereIn('rule_id', $rules)->where('state', 'waiting')->delete();
         Rule::query()->whereIn('id', $rules)->delete();

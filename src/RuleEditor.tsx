@@ -5,6 +5,7 @@ import { type Choices, findServers, type MessageRule, type Named, type RuleBody,
 import { options } from './Limits';
 import { Field, useWork } from './parts';
 import { useWords } from './words';
+import { mark } from './mark';
 
 export interface Editing {
     rule: MessageRule | null;
@@ -33,7 +34,7 @@ const start = (rule: MessageRule | null, events: string[], name: string, channel
 });
 
 /** A message as Zrzur shows it: bold, mentions, times and links. Text only, never markup from outside. */
-function Markdown({ text }: { text: string }) {
+export function Markdown({ text }: { text: string }) {
     const { locale } = useWords();
     const clean = text.replaceAll('\u200B', '').replace(/\\([\\`*_~|>#[\]()])/g, '$1');
     const parts = clean.split(/(\*\*[^*]+\*\*|<t:\d+:t>|\[[^\]]+\]\([^)]+\)|<%[0-9A-Z]{26}>|@everyone)/g);
@@ -80,7 +81,7 @@ export default function RuleEditor({ rule, events = [], name = '', server, group
 
     return (
         <Dialog open onClose={onClose} title={t(rule ? 'rule_edit' : 'rule_new')} preventExternalClose={busy} hideCloseIcon>
-            <div dir={dir} className='zbot-dialog zbot-editor zbot:grid zbot:gap-5'>
+            <div dir={dir} ref={mark} className='zbot-dialog zbot-long zbot:grid zbot:gap-5'>
                 <Field label={t('rule_name')} htmlFor={`${id}-name`}>
                     <Input id={`${id}-name`} maxLength={60} value={now.name} onChange={(e) => set({ name: e.target.value })} />
                 </Field>
@@ -186,7 +187,7 @@ export default function RuleEditor({ rule, events = [], name = '', server, group
                         <Field label={t('preview_event')} htmlFor={`${id}-sample`}>
                             <Select id={`${id}-sample`} value={event} onChange={(value) => setSample(String(value))} options={now.events.map((one) => ({ value: one, label: choices?.names?.[one] ?? t(`evn_${one}`), textLabel: choices?.names?.[one] ?? t(`evn_${one}`) }))} searchPlaceholder={t('search')} emptyMessage={t('none_found')} />
                         </Field>
-                        <figure className='zbot-preview' aria-label={t('preview')}>
+                        <figure className='zbot-preview' translate='no' aria-label={t('preview')}>
                             <figcaption className='zbot:text-xs zbot:font-semibold'><bdi>{preview.data?.name ?? ''}</bdi></figcaption>
                             <div dir='auto' className='zbot:whitespace-pre-wrap zbot:wrap-anywhere zbot:text-sm'><Markdown text={preview.data?.content ?? '…'} /></div>
                         </figure>

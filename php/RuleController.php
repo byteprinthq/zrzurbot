@@ -27,18 +27,24 @@ final class RuleController
         ]);
     }
 
+    /** The rules of the bot that is meant. @return \Illuminate\Database\Eloquent\Builder<Rule> */
+    private static function mine(): \Illuminate\Database\Eloquent\Builder
+    {
+        return Rule::query()->whereNull('server_id')->where('own_id', Bot::$own?->id);
+    }
+
     public function index(): JsonResponse
     {
-        return new JsonResponse(Rule::query()->whereNull('server_id')->orderBy('id')->get()->map(Form::show(...))->values());
+        return new JsonResponse(self::mine()->orderBy('id')->get()->map(Form::show(...))->values());
     }
 
     public function store(Request $request): JsonResponse
     {
         $this->ready();
-        if (Rule::query()->whereNull('server_id')->count() >= self::MOST) {
+        if (self::mine()->count() >= self::MOST) {
             throw Problem::of(422, 'limit');
         }
-        Rule::query()->create(Form::read($request, null, null));
+        Rule::query()->create(Form::read($request, null, null) + ['own_id' => Bot::$own?->id]);
 
         return $this->index();
     }
@@ -46,7 +52,7 @@ final class RuleController
     public function update(Request $request, int $rule): JsonResponse
     {
         $this->ready();
-        $found = Rule::query()->whereNull('server_id')->find($rule) ?? throw Problem::of(404, 'gone');
+        $found = self::mine()->find($rule) ?? throw Problem::of(404, 'gone');
         $found->update(Form::read($request, $found, null));
         // What still waits goes by the new rule, not by a quiet time or bundle of the old one.
         Entry::query()->where('rule_id', $found->id)->where('state', 'waiting')->update(['due_at' => now(), 'tries' => 0]);
@@ -56,7 +62,7 @@ final class RuleController
 
     public function destroy(int $rule): Response
     {
-        $found = Rule::query()->find($rule) ?? throw Problem::of(404, 'gone');
+        $found = self::mine()->find($rule) ?? throw Problem::of(404, 'gone');
         Entry::query()->where('rule_id', $found->id)->where('state', 'waiting')->delete();
         $found->delete();
 
@@ -71,7 +77,7 @@ final class RuleController
     public function test(Request $request, int $rule): JsonResponse
     {
         $this->ready();
-        $found = Rule::query()->find($rule) ?? throw Problem::of(404, 'gone');
+        $found = self::mine()->find($rule) ?? throw Problem::of(404, 'gone');
 
         return self::sendTest($found, $request);
     }
@@ -102,19 +108,30 @@ final class RuleController
         $only = $request->string('only')->toString();
         $page = Entry::query()->when($only === 'failed', fn ($query) => $query->where('state', 'failed'))
             ->when($only === 'waiting', fn ($query) => $query->where('state', 'waiting'))->orderByDesc('id')->paginate(20, page: max(1, $request->integer('page', 1)));
-        $entries = collect($page->items());
+
+        return new JsonResponse(['pages' => $page->lastPage(), 'total' => $page->total(), 'entries' => self::lines(collect($page->items()), $request->user()->language)]);
+    }
+
+    /**
+     * What the log says about these, in the language of whoever reads it.
+     *
+     * @param  \Illuminate\Support\Collection<int, Entry>  $entries
+     * @return list<array<string, mixed>>
+     */
+    public static function lines(\Illuminate\Support\Collection $entries, string $language): array
+    {
         $rules = Rule::query()->whereIn('id', $entries->pluck('rule_id')->filter()->unique())->pluck('name', 'id');
-        $language = Bot::language($request->user()->language);
+        $language = Bot::language($language);
         $servers = Server::query()->whereIn('id', $entries->pluck('server_id')->filter()->unique())->pluck('name', 'id');
 
-        return new JsonResponse(['pages' => $page->lastPage(), 'total' => $page->total(), 'entries' => $entries->map(fn (Entry $one): array => [
+        return $entries->map(fn (Entry $one): array => [
             'title' => str_contains($one->event, '.') ? Kinds::name($one->event, $language) : null,
             'why' => $one->kind === 'command' && $one->reason !== null ? Bot::say($one->reason, $language) : null,
             'id' => $one->id, 'kind' => $one->kind, 'event' => $one->event, 'who' => $one->who, 'rule' => $rules[$one->rule_id] ?? null,
             'server' => $servers[$one->server_id] ?? ($one->data['server'] ?? null), 'subject' => $one->data['user'] ?? $one->data['node'] ?? null,
             'state' => $one->state, 'reason' => $one->reason, 'tries' => $one->tries,
             'at' => ($one->done_at ?? $one->created_at)?->toIso8601String(), 'due' => $one->state === 'waiting' ? $one->due_at?->toIso8601String() : null,
-        ])->values()]);
+        ])->values()->all();
     }
 
     public function again(int $entry): Response

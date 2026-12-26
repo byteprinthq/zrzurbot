@@ -74,7 +74,7 @@ function Agree({ code, linked, onDone, onLeave }: { code: string; linked: boolea
     const send = (event: FormEvent) => {
         event.preventDefault();
         // After three wrong numbers the link is over; looking again shows that.
-        void work(async () => onDone(await agree(code, number))).then((good) => { if (!good) void refetch(); });
+        void work(async () => onDone(await agree(code, data?.known ? null : number))).then((good) => { if (!good) void refetch(); });
     };
 
     if (linked || error) {
@@ -100,13 +100,14 @@ function Agree({ code, linked, onDone, onLeave }: { code: string; linked: boolea
                     <dd className='zbot:mt-1 zbot:font-medium zbot:wrap-anywhere'><bdi>{user?.username}</bdi></dd>
                 </div>
             </dl>
-            <p className='zbot:text-sm zbot:text-pretty'>{t('agree_text')}</p>
-            <div className='zbot:grid zbot:max-w-60 zbot:gap-1.5'>
+            <p className='zbot:text-sm zbot:text-pretty'>{t(data.known ? 'agree_known' : 'agree_text')}</p>
+            {!data.known && <div className='zbot:grid zbot:max-w-60 zbot:gap-1.5'>
                 <label htmlFor={id} className='zbot:text-sm zbot:font-medium'>{t('number')}</label>
                 <Input id={id} dir='ltr' inputMode='numeric' autoComplete='one-time-code' maxLength={6} value={number} onValueChange={(value: string) => setNumber(value.replace(/\D/g, ''))} />
-            </div>
+            </div>}
+            {data.signin && <p className='zbot:text-sm zbot:text-pretty zbot-quiet'>{t('agree_signin', { name: data.signin })} <a href='/account' className='zbot-link'>{t('agree_signin_open')}</a></p>}
             <div className='zbot:flex zbot:flex-wrap zbot:gap-2'>
-                <Button type='submit' isLoading={busy} disabled={number.length !== 6}>{t('agree_yes')}</Button>
+                <Button type='submit' isLoading={busy} disabled={!data.known && number.length !== 6}>{t('agree_yes')}</Button>
                 <Button type='button' isSecondary disabled={busy} onClick={onLeave}>{t('cancel')}</Button>
             </div>
         </form>

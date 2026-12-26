@@ -19,6 +19,8 @@ export default function Overview({ state, onState, onStep, onGone }: Props) {
     const { busy, work } = useWork();
     const [sure, setSure] = useState(false);
     const done = isDone(state);
+    // A further bot has only its own connection, and is removed on its own card.
+    const first = state.which === null;
     // Asked when the page opens, so a revoked token or a Zrzur that is down shows here and not as "Connected".
     const health = useQuery({ queryKey: ['zbot', 'health'], queryFn: check, enabled: done, retry: false, staleTime: 30_000 });
     const broken = done && !!health.error;
@@ -26,14 +28,15 @@ export default function Overview({ state, onState, onStep, onGone }: Props) {
     useEffect(() => { if (health.data) onState(health.data); }, [health.data]);
     const places = useQuery({ queryKey: ['zbot', 'places'], queryFn: getPlaces, enabled: done, staleTime: 60_000 });
     const [channel, setChannel] = useState('');
+    const heard = state.listening || Boolean(state.ping);
 
     return (
         <Card
             className='zbot-overview'
             title={
                 <h2 role='status' className='zbot:flex zbot:items-center zbot:gap-2 zbot:font-semibold'>
-                    <Dot tone={broken ? 'bad' : done ? 'good' : 'wait'} />
-                    {t(broken ? 'broken' : done ? 'connected' : 'not_finished')}
+                    <Dot tone={broken ? 'bad' : done && heard ? 'good' : 'wait'} />
+                    {t(broken ? 'broken' : !done ? 'not_finished' : heard ? 'connected' : 'connecting')}
                 </h2>
             }
             actions={
@@ -45,9 +48,9 @@ export default function Overview({ state, onState, onStep, onGone }: Props) {
                     >
                         <DropdownMenuItem onClick={() => onStep('bot')}><span dir={dir} className='zbot-item'>{t('new_token')}</span></DropdownMenuItem>
                         <DropdownMenuItem onClick={() => onStep('server')}><span dir={dir} className='zbot-item'>{t('new_server')}</span></DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => onStep('secret')}><span dir={dir} className='zbot-item'>{t('new_secret')}</span></DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => onStep('address')}><span dir={dir} className='zbot-item'>{t('address')}</span></DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setSure(true)}><span dir={dir} className='zbot-item'>{t('disconnect')}</span></DropdownMenuItem>
+                        {first && <DropdownMenuItem onClick={() => onStep('secret')}><span dir={dir} className='zbot-item'>{t('new_secret')}</span></DropdownMenuItem>}
+                        {first && <DropdownMenuItem onClick={() => onStep('address')}><span dir={dir} className='zbot-item'>{t('address')}</span></DropdownMenuItem>}
+                        {first && <DropdownMenuItem onClick={() => setSure(true)}><span dir={dir} className='zbot-item'>{t('disconnect')}</span></DropdownMenuItem>}
                     </DropdownMenu>
                 </div>
             }

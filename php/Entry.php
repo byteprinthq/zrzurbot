@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int|null $rule_id
  * @property int|null $server_id
  * @property int|null $user_id
+ * @property int|null $own_id which bot was asked; null: the first
  * @property string $event
  * @property array<string, mixed>|null $data
  * @property string|null $who
@@ -42,7 +43,7 @@ final class Entry extends Model
     public static function command(string $command, string $who, ?int $server, ?string $reason = null): void
     {
         rescue(static fn () => self::query()->create([
-            'kind' => 'command', 'event' => mb_substr($command, 0, 40), 'who' => Text::label($who, 80), 'server_id' => $server,
+            'kind' => 'command', 'own_id' => Bot::$own?->id, 'event' => mb_substr($command, 0, 40), 'who' => Text::label($who, 80), 'server_id' => $server,
             'state' => $reason === null ? 'sent' : 'failed', 'reason' => $reason === null ? null : mb_substr($reason, 0, 40), 'done_at' => now(),
         ]));
     }

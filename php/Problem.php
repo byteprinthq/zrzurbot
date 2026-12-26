@@ -12,7 +12,8 @@ final class Problem
 {
     public static function of(int $status, string $word): HttpException
     {
-        return new HttpException($status, (string) trans('ext-'.Bot::ID."::ui.no_$word"));
+        // The panel only sets the language of the person on its pages, not on the requests behind them.
+        return new HttpException($status, (string) trans('ext-'.Bot::ID."::ui.no_$word", [], request()->user()?->language));
     }
 
     public static function from(RuntimeException $problem): HttpException
