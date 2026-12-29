@@ -51,7 +51,7 @@ final class Socket
         stream_set_blocking($stream, false);
         $key = base64_encode(random_bytes(16));
 
-        return new self($stream, $secure, "GET $path HTTP/1.1\r\nHost: $host:$port\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\nUser-Agent: Byteprint-ZrzurBot/1.0\r\n\r\n", microtime(true) + self::PATIENCE, $most);
+        return new self($stream, $secure, "GET $path HTTP/1.1\r\nHost: $host:$port\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\nUser-Agent: Bloxent-ZrzurBot/1.0\r\n\r\n", microtime(true) + self::PATIENCE, $most);
     }
 
     /** @param array{host: string, ip: string, port: int, secure: bool, path: string} $place looked up and checked by somebody else, good for a quarter of an hour */

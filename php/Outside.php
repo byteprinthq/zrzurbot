@@ -24,7 +24,7 @@ final class Outside
             throw new Unusable('Only complete https addresses can be used.');
         }
 
-        return Http::withHeaders(['User-Agent' => 'Byteprint-ZrzurBot/1.0'])
+        return Http::withHeaders(['User-Agent' => 'Bloxent-ZrzurBot/1.0'])
             ->timeout($seconds)
             ->connectTimeout(min(5, $seconds))
             ->withOptions([

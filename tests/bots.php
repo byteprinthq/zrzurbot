@@ -207,7 +207,7 @@ foreach (['as the version before had them', 'and once more'] as $when) {
     Artisan::call('zrzurbot:watch');
     $is("commands read again, $when", Bot::text('commands') === $was, Bot::text('commands'));
 }
-// byp remove: the listener that still runs finds its extension gone. Its tables are gone too, so it must not ask them.
+// blx remove: the listener that still runs finds its extension gone. Its tables are gone too, so it must not ask them.
 $folder = config('extensions.directory');
 config(['extensions.directory' => '/tmp/nothing-installed']);
 // The requests behind a page know no language of their own: a no is still in the one of the person who reads it.

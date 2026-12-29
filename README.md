@@ -3,7 +3,7 @@
 Look after your game servers from your [Zrzur](https://zrzur.com) chat server: commands, buttons, cards that keep themselves up to date, and a
 message when something goes wrong. You host no extra program: the panel itself keeps a connection to Zrzur, with one process that its scheduler starts.
 
-Made by [Zrzur](https://zrzur.com), part of [Byteprint](https://github.com/byteprinthq): extensions and a new look for Pterodactyl v2.
+Made by [Zrzur](https://zrzur.com), part of [Bloxent](https://github.com/bloxent): extensions and a new look for Pterodactyl v2.
 
 ![The page Zrzur Bot with three bots: the connection, what needs attention, the numbers of the shop and what the bot did last](art/page.webp)
 
@@ -213,15 +213,15 @@ Then the owner sees that it is online, who may use it, and what it tells by itse
 
 You need Pterodactyl v2.
 
-**In the panel.** Download the `.pteroext` file of the [newest release](https://github.com/byteprinthq/zrzurbot/releases/latest). In the admin area open **Extensions**, press **Install**,
+**In the panel.** Download the `.pteroext` file of the [newest release](https://github.com/bloxent/zrzurbot/releases/latest). In the admin area open **Extensions**, press **Install**,
 choose the file and tick **Enable after install**. For an update do the same with the newer file; the panel asks before it replaces the old one.
 
-**With one press.** Our free page [Byteprint](https://github.com/byteprinthq/byteprint#install) in the admin area lists all our extensions, installs and updates them, and goes back when
+**With one press.** Our page [Bloxent](https://github.com/bloxent/bloxent#install) in the admin area lists all our extensions, installs and updates them, and goes back when
 you do not like a version. You bring it into the panel once.
 
-**With one line.** [byp](https://github.com/byteprinthq/byteprint) is our free tool for the machine the panel runs on. It installs, updates and takes back:
+**With one line.** [blx](https://github.com/bloxent/bloxent) is our tool for the machine the panel runs on. It installs, updates and takes back:
 
-    byp install https://github.com/byteprinthq/zrzurbot
+    blx install https://github.com/bloxent/zrzurbot
 
 The panel's own cron job (`schedule:run`) has to run, as for every panel. Your panel does not need a public address.
 
@@ -331,31 +331,31 @@ clouds keep their keys, are refused, and only the number and the names of player
 - Zrzur keeps a private message with buttons usable for 15 minutes. After that, use the command again.
 - A server that crashes and is started again by Wings within a minute may not be reported.
 - The bot speaks the language each person has in Zrzur. The two pages in the panel speak seven languages too, but Pterodactyl itself only offers
-  English; the extension [Languages](https://github.com/byteprinthq/languages) opens the others.
+  English; the extension [Languages](https://github.com/bloxent/languages) opens the others.
 - The lines of the activity log are the panel's own and stand there in English.
 
 ## Remove it
 
-    byp remove zrzurbot
+    blx remove zrzurbot
 
 This takes the commands and cards out of your chat server and deletes settings and tables. The bot itself stays in your developer portal; delete
 it there.
 
-`byp off zrzurbot` takes the commands and cards out of the chat too, because nobody would answer them. Everything stored stays, and `byp on` brings
+`blx off zrzurbot` takes the commands and cards out of the chat too, because nobody would answer them. Everything stored stays, and `blx on` brings
 all of it back within a minute. An extension that is off cannot clean up after itself: if you want to remove it then, switch it on again first.
 Otherwise its tables (`zrzurbot_*`) stay in the database, with the tokens of further bots and webhook addresses still encrypted in them.
-`byp undo zrzurbot`, `byp on zrzurbot` and `byp remove zrzurbot`, one after the other, clear them afterwards too.
+`blx undo zrzurbot`, `blx on zrzurbot` and `blx remove zrzurbot`, one after the other, clear them afterwards too.
 
 ## Build it yourself
 
-    byp dev
+    blx dev
 
 `node scripts/words.mjs` checks the languages. `tests/run.sh <container>` runs the unit tests and then everything against a pretended Zrzur on a
 test panel. `tests/socket.sh <container> listen.php` and `many.php 200` try the connection, alone and with 200 bots, and `load.php 20` a panel in trouble: long work, locked tables, every core busy. They start and stop a server there, so never use them on a panel people need.
 
 ## Made by Zrzur
 
-This is part of [Byteprint](https://github.com/byteprinthq), a volunteer project by [Zrzur](https://zrzur.com), the open-source group chat for friends and communities.
+This is part of [Bloxent](https://github.com/bloxent), a volunteer project by [Zrzur](https://zrzur.com), the open-source group chat for friends and communities.
 Questions and wishes: the issues here, or the [Zrzur server](https://zrzur.cc/zrzur).
 
 ## Licence
@@ -369,3 +369,5 @@ Questions and wishes: the issues here, or the [Zrzur server](https://zrzur.cc/zr
 - Parts that came from others keep their own licence. They are named in the file.
 
 The source is open to read; it is not "open source" in the sense of the Open Source Initiative, because of the third point.
+
+The line "Bloxent by Zrzur" has to stay visible. Where it is removed or hidden, the extensions of Bloxent stop until it is back. The panel, its servers and its files are not touched, and nothing is sent to us. Other changes to the code are allowed as the license says.

@@ -69,7 +69,7 @@ final class Mouth
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => (string) json_encode($answer, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
             CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json', 'Expect:'],
-            CURLOPT_USERAGENT => 'Byteprint-ZrzurBot/1.0',
+            CURLOPT_USERAGENT => 'Bloxent-ZrzurBot/1.0',
             CURLOPT_RESOLVE => ["$host:$port:".(str_contains($ip, ':') ? "[$ip]" : $ip)],
             CURLOPT_PROXY => '',
             CURLOPT_NOSIGNAL => true,

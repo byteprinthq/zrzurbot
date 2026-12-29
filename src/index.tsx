@@ -2,12 +2,13 @@ import './styles.css';
 import { definePterodactylExtension, http } from '@pterodactyl/sdk';
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { useOpen, useSaid } from './plans';
+import { named } from './named';
 
 export default definePterodactylExtension({
     setup({ screens }) {
-        screens.register('bot', () => import('./Admin'));
-        screens.register('link', () => import('./Account'));
-        screens.register('messages', () => import('./Server'), {
+        screens.register('bot', named(() => import('./Admin')));
+        screens.register('link', named(() => import('./Account')));
+        screens.register('messages', named(() => import('./Server')), {
             // Not in the menu when there is nothing on it for this person: no bot of the panel for this server, and none of its own allowed.
             visible: function useBotPage({ server }) {
                 const open = useOpen('zrzurbot', server);
